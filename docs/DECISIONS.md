@@ -20,7 +20,7 @@ unverified planning inputs.
 
 ## Dynamic retrieval iteration
 
-The 0.2 development line adds an optional Linux Chromium worker and bounded
+The 0.3 development line extends the optional Linux Chromium worker and bounded
 catalogue traversal. HTTP remains the default retrieval mode; the browser's default
 transport is a validated HTTP bridge. Native Chromium HTTPS is an explicit operator
 choice through a bounded DNS-pinned CONNECT proxy, not a transparent fallback after

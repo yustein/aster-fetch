@@ -13,7 +13,7 @@ Amazon metadata and loaded-link parsing, ISBN validation and explicit rankings.
 Missing configuration, blocked pages, truncated content and identity ambiguity
 produce explicit results rather than fabricated data.
 
-## Current development: 0.2
+## Current development: 0.3
 
 Implemented: opt-in Linux rendering; bridge and native pinned-HTTPS transports;
 fixed author All Books/Show more interactions; cumulative structured cards;
