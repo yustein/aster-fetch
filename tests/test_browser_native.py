@@ -286,3 +286,97 @@ def test_live_author_filter_arrays_are_allowed_without_nested_payloads():
         {"format": "x" * 101}, {"language": True},
     ]:
         assert not author_catalogue_post_allowed(read_request(authorFilters=filters), URL)
+
+
+async def test_grid_batches_preserve_listed_requested_and_rendered_identities():
+    from aster_search.author_state import extract_author_state
+
+    policy = NativeRequestPolicy(URL, RenderState(), author_profile=True)
+    policy.primary_page = SimpleNamespace(url=URL, main_frame=object())
+    a, b, c, sibling = (f"B0BOOK000{i}" for i in range(1, 5))
+    explicit = read_request(ASINList=[a, b])
+    search = author_search_request()
+    for req in (explicit, search):
+        data = json.loads(req.post_data)
+        data["requestContext"]["obfuscatedMarketplaceId"] = "ATVPDKIKX0DER"
+        req.post_data = json.dumps(data)
+    embedded = json.loads(explicit.post_data)
+    embedded["content"] = {"isSuccess": True, "ASINList": [a], "requestedAsins": [a]}
+    extract_author_state("var config = " + json.dumps(embedded), URL, allbooks=policy.allbooks)
+    for req, ids, fetched in ((search, [a, b, c], [a, b]), (explicit, [a, b], [a, b])):
+        result = json.loads(req.post_data)
+        result.update(ASINList=ids, requestedAsins=fetched, products=[{"asin": sibling}],
+                      allProductsReturned=True)
+        if req is search:
+            result["isSuccess"] = True
+        response = SimpleNamespace(status=200, body=AsyncMock(return_value=json.dumps(result).encode()),
+                                   dispose=AsyncMock())
+        route = SimpleNamespace(request=req, fetch=AsyncMock(return_value=response),
+                                fulfill=AsyncMock(), abort=AsyncMock())
+        await policy.route(route)
+        route.fulfill.assert_awaited_once()
+        route.abort.assert_not_called()
+    link = {"url": "https://www.amazon.com/dp/" + b, "observed_in_allbooks": True}
+    comparison = policy.allbooks.compare([
+        {"primary_asin": a, "observed_in_allbooks": True, "links": [
+            link, link, {"url": "https://www.amazon.com/dp/" + c},
+            {"url": "https://www.amazon.ca/dp/" + c, "observed_in_allbooks": True},
+            {"observed_in_allbooks": True},
+        ]},
+    ])
+    assert comparison["distinct_listed_count"] == 3
+    assert comparison["distinct_requested_count"] == 2
+    assert comparison["observed_allbooks_card_count"] == 1
+    assert comparison["listed_without_own_observed_card_count"] == 2
+    assert comparison["responses_used"] == 2
+    assert comparison["responses_omitted"] == 0
+    listed = comparison["listed_primary_asins"]
+    assert [item["asin"] for item in listed] == [a, b, c]
+    assert [item["first_source"] for item in listed] == [
+        "embedded_grid", "author_search_response_page_2", "author_search_response_page_2"
+    ]
+    assert [item["observed_as_card_primary"] for item in listed] == [True, False, False]
+    assert [item["linked_from_other_allbooks_cards"] for item in listed] == [[], [a], []]
+    serialized = json.dumps(comparison)
+    assert sibling not in serialized and "never-return-this" not in serialized
+
+
+@pytest.mark.parametrize("change", ["foreign_author", "foreign_market", "missing_market",
+                                     "wrong_section", "bad_path", "mismatched_batch",
+                                     "failed_response", "wrong_shape", "duplicate_keys"])
+async def test_unusable_grid_response_cannot_modify_route_or_membership(change):
+    policy = NativeRequestPolicy(URL, RenderState(), author_profile=True)
+    policy.primary_page = SimpleNamespace(url=URL, main_frame=object())
+    req = read_request()
+    body = json.loads(req.post_data)
+    body["requestContext"]["obfuscatedMarketplaceId"] = "ATVPDKIKX0DER"
+    req.post_data = json.dumps(body)
+    body.update(requestedAsins=body["ASINList"], allProductsReturned=True)
+    if change == "foreign_author":
+        body["pageContext"]["authorId"] = "B0OTHER001"
+    elif change == "foreign_market":
+        body["requestContext"]["obfuscatedMarketplaceId"] = "A33AVAJ2PDY3EV"
+    elif change == "missing_market":
+        del body["requestContext"]["obfuscatedMarketplaceId"]
+    elif change == "wrong_section":
+        body["sectionType"] = "AuthorProductGrid"
+    elif change == "bad_path":
+        body["pageContext"]["pagePath"] = []
+    elif change == "mismatched_batch":
+        body["requestedAsins"] = ["B0BOOK0002"]
+    elif change == "failed_response":
+        body["isSuccess"] = False
+    raw = json.dumps(body).encode()
+    if change == "wrong_shape":
+        raw = b'[]'
+    elif change == "duplicate_keys":
+        raw = raw.replace(b'"pageContext":', b'"pageContext": {}, "pageContext":')
+    response = SimpleNamespace(status=200, body=AsyncMock(return_value=raw), dispose=AsyncMock())
+    route = SimpleNamespace(request=req, fetch=AsyncMock(return_value=response),
+                            fulfill=AsyncMock(), abort=AsyncMock())
+    await policy.route(route)
+    route.fulfill.assert_awaited_once()
+    route.abort.assert_not_called()
+    assert policy.state.failures == []
+    assert policy.allbooks.responses_omitted == 1
+    assert not policy.allbooks.listed and not policy.allbooks.requested

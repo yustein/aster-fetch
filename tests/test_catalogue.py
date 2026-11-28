@@ -350,3 +350,35 @@ async def test_author_identity_is_required_before_fetching(url):
     result = await crawl_author_catalogue(url, fetcher=fetcher)
     assert result["status"] == "error"
     assert fetcher.calls == []
+
+
+@pytest.mark.parametrize("status", ["ok", "blocked"])
+async def test_zero_dom_grid_evidence_survives_without_promoting_listings(status):
+    profile = {"source_url": AUTHOR, "marketplace": "amazon.com", "author_id": "B0AUTH0001",
+               "cards": [], "allbooks_identifiers": {"distinct_listed_count": 1,
+               "listed_primary_asins": [{"asin": ASIN_A, "observed_as_card_primary": False}]}}
+    saved = document(AUTHOR, "<html><body>Catalogue</body></html>", author_catalogue=profile)
+    saved["status"] = status
+    if status == "blocked":
+        saved.pop("html")
+        saved["error_code"] = "target_challenge"
+    source = Fetcher({AUTHOR: saved})
+    result = await crawl_author_catalogue(AUTHOR, mode="browser", include_metadata=True, fetcher=source)
+    assert len(source.calls) == 1
+    assert result["items"] == [] and result["author_cards"] == []
+    observed, = result["author_profile_observations"]
+    assert observed["retrieval_status"] == status
+    assert observed["allbooks_identifiers"] == profile["allbooks_identifiers"]
+    assert result["coverage"]["catalogue_complete"] is False
+
+
+@pytest.mark.parametrize("code", ["catalogue_read_blocked", "catalogue_access_denied"])
+async def test_read_denial_stops_followup_even_if_existing_html_is_usable(code):
+    capture = document(AUTHOR, page(ASIN_A, next_url=SECOND), traversal={"catalogue_error": code})
+    fetcher = Fetcher({AUTHOR: capture})
+    result = await crawl_author_catalogue(AUTHOR, mode="browser", include_metadata=True, fetcher=fetcher)
+    assert [url for url, _ in fetcher.calls] == [AUTHOR]
+    assert result["pages"][0]["catalogue_read_denied"] is True
+    assert result["items"][0]["asin"] == ASIN_A
+    assert "blocked_page" in result["completeness"]["stop_reasons"]
+    assert result["coverage"]["pending_metadata_candidates"] == 1

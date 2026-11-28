@@ -434,3 +434,19 @@ async def test_long_deadline_retains_the_final_three_after_256_cards():
         f"B{i:09d}" for i in range(257, 260)
     ]
     assert page.clicks == 1
+
+
+@pytest.mark.parametrize("enter_from_home", [True, False])
+async def test_allbooks_state_hook_runs_once_on_navigation_and_scopes_format_links(enter_from_home):
+    with_sibling = card(A, links=[{"url": f"https://www.amazon.com/dp/{C}"}])
+    page = (FakePage([frame([with_sibling], links=[ALLBOOKS], advance_on_goto=1), frame([card(A)])], url=HOME)
+            if enter_from_home else FakePage([frame([with_sibling])]))
+    observed = []
+
+    async def record_grid():
+        observed.append(page.url)
+
+    result = await profile.expand_author_page(page, on_allbooks_loaded=record_grid)
+    assert observed == ([ALLBOOKS] if enter_from_home else [])
+    sibling = next(link for link in result["cards"][0]["links"] if link["url"].endswith(C))
+    assert bool(sibling.get("observed_in_allbooks")) is not enter_from_home

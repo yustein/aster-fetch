@@ -98,6 +98,26 @@ products, ASIN lists or media-matrix relationships. It does not evaluate arbitra
 scripts or export raw configuration/session values. An embedded identifier is
 labelled as such; it is not equivalent to a clicked or verified product listing.
 
+### Listed ASINs and rendered All Books cards
+
+The native author profile includes `author_catalogue.allbooks_identifiers`.
+Its ordered `listed_primary_asins` come from the All Books grid's explicit
+`ASINList`. The separate `requested_asins` track IDs selected for product detail
+batches. The reader uses the initial embedded grid and successful, identity-matched
+responses to the two supported pagination operations. Each list deduplicates
+repeated ASINs and gives their first observed source. Order reflects when the reader
+observed the IDs. `responses_omitted` and `identifier_limit_hit` expose collection
+limits. Raw request/response bodies and session fields are omitted.
+
+A listed ID can appear as a link inside another All Books card. Inspect
+`observed_as_card_primary` and `linked_from_other_allbooks_cards` to distinguish
+the two observations. Only rendered primary cards contribute to
+`observed_allbooks_card_count`. Product detail and media-matrix IDs outside the
+explicit lists never increase the listed count. `crawl_author_catalogue` returns
+these observations per page in `author_profile_observations`, including IDs
+observed before a denial. Retain the retrieval timestamp and status with the
+evidence. The counts describe the observed storefront, marketplace and retrieval time.
+
 ## Bounds and evidence
 
 | Setting | Generic rendering | Author profile |

@@ -16,7 +16,13 @@ import re
 from pathlib import Path
 
 from .author_profile import _author_identity
-from .author_state import MARKETPLACE_IDS, _reject_constant, _source_identity, _unique_object
+from .author_state import (
+    MARKETPLACE_IDS,
+    AllBooksIdentifiers,
+    _reject_constant,
+    _source_identity,
+    _unique_object,
+)
 from .browser import BROWSER_LIMITS, _browser_envelope
 from .browser_worker import (
     INIT_SCRIPT,
@@ -178,6 +184,7 @@ class NativeRequestPolicy:
         self.author_profile = author_profile
         self.limits = AUTHOR_LIMITS if author_profile else BROWSER_LIMITS
         self.primary_page = None
+        self.allbooks = AllBooksIdentifiers(source_url) if author_profile else None
         self.catalogue_posts = 0
         self.resource_omissions = 0
         self.catalogue_error = None
@@ -247,6 +254,14 @@ class NativeRequestPolicy:
                         raise URLRejected("catalogue_response_budget", "Catalogue response too large.")
                     self.catalogue_posts += 1
                     await route.fulfill(response=response, body=body)
+                    if self.allbooks is not None and _same_author_page(
+                        self.source_url, getattr(self.primary_page, "url", "")
+                    ):
+                        # A failed observation must not abort an already fulfilled request.
+                        try:
+                            self.allbooks.observe_response(body, request.post_data)
+                        except Exception:
+                            pass
                 finally:
                     await response.dispose()
                 return
@@ -363,15 +378,30 @@ async def render_native_in_worker(payload):
                     from .author_profile import expand_author_page
                     from .author_state import extract_author_state
                     scripts = await page.evaluate(CONFIG_SCRIPTS)
-                    embedded = extract_author_state(scripts["texts"], page.url)
+                    embedded = extract_author_state(scripts["texts"], page.url, allbooks=policy.allbooks)
                     embedded["script_capture_truncated"] = scripts["truncated"]
                     result["author_state"] = embedded
+                    async def capture_allbooks_state():
+                        # The author homepage may only embed its own featured grid.
+                        identity = _author_identity(page.url)
+                        if not identity or not identity[3] or not _same_author_page(payload["url"], page.url):
+                            return
+                        try:
+                            async with asyncio.timeout(2):
+                                config = await page.evaluate(CONFIG_SCRIPTS)
+                                extract_author_state(config["texts"], page.url, allbooks=policy.allbooks)
+                        except Exception:
+                            # A detached or inaccessible document supplies no embedded evidence.
+                            return
+
                     author_result = await expand_author_page(
                         page, max_actions=payload.get("max_actions", 40),
                         wait_ms=max(payload["wait_ms"], 5000),
                         deadline_seconds=max(1, int(payload["timeout_seconds"] - (asyncio.get_running_loop().time() - started) - 6)),
                         should_stop=lambda: policy.catalogue_error is not None,
+                        on_allbooks_loaded=capture_allbooks_state,
                     )
+                    author_result["allbooks_identifiers"] = policy.allbooks.compare(author_result["cards"])
                     result["author_catalogue"] = author_result
                     snapshot = await page.evaluate(SNAPSHOT_SCRIPT, limits)
                     _collect_snapshot(state, snapshot, max_links=limits["max_observed_links"])

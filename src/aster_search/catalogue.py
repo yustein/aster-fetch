@@ -315,6 +315,20 @@ async def crawl_author_catalogue(
             if field in document:
                 attempt[field] = document[field]
         attempt["status"] = document.get("status", "error")
+        profile = document.get("author_catalogue")
+        if (kind == "catalogue" and attempt["status"] in {"ok", "blocked"}
+                and isinstance(profile, dict) and isinstance(profile.get("allbooks_identifiers"), dict)
+                and profile.get("marketplace") == marketplace and profile.get("author_id") == author_id
+                and isinstance(profile.get("source_url"), str)
+                and _author_page(profile["source_url"], marketplace, author_id)
+                and (profile.get("final_url") is None or (isinstance(profile["final_url"], str)
+                     and _author_page(profile["final_url"], marketplace, author_id)))
+                and isinstance(document.get("final_url"), str)
+                and _author_page(document["final_url"], marketplace, author_id)):
+            author_profile_observations.append({
+                **{key: value for key, value in profile.items() if key != "cards"},
+                "retrieval_status": attempt["status"], "retrieved_at": document.get("retrieved_at"),
+            })
         if document.get("status") != "ok":
             stop("blocked_page" if document.get("status") == "blocked" else "fetch_error")
             return None, attempt
@@ -336,6 +350,11 @@ async def crawl_author_catalogue(
             return None, attempt
         traversal = document.get("traversal")
         if isinstance(traversal, dict):
+            if kind == "catalogue" and traversal.get("catalogue_error") in (
+                "catalogue_read_blocked", "catalogue_access_denied",
+            ):
+                attempt["catalogue_read_denied"] = True
+                stop("blocked_page")
             attempt["browser_traversal"] = {
                 field: traversal[field] for field in (
                     "scrolls_attempted", "scroll_height_stable", "requests_attempted",
@@ -364,7 +383,7 @@ async def crawl_author_catalogue(
         document, attempt = await request(page, "catalogue")
         pages.append(attempt)
         if document is None:
-            if "time_limit" in stop_reasons:
+            if "time_limit" in stop_reasons or attempt["status"] == "blocked":
                 break
             continue
         final_url = document["final_url"]
@@ -373,6 +392,8 @@ async def crawl_author_catalogue(
         if discovered["status"] != "ok":
             attempt.update(status=discovered["status"], error_code=discovered.get("error", "catalogue_parse_error"))
             stop("blocked_page" if discovered["status"] == "blocked" else "parse_error")
+            if attempt["status"] == "blocked":
+                break
             continue
         attempt["candidate_links_observed"] = len(discovered["items"])
         attempt["next_links_observed"] = len(discovered["next_pages"])
@@ -390,7 +411,8 @@ async def crawl_author_catalogue(
         structured_cards = profile.get("cards", []) if isinstance(profile, dict) else []
         if structured_cards:
             from .inventory import observations_from_author_cards
-            author_profile_observations.append({key: value for key, value in profile.items() if key != "cards"})
+            if "allbooks_identifiers" not in profile:
+                author_profile_observations.append({key: value for key, value in profile.items() if key != "cards"})
             for card in structured_cards:
                 if isinstance(card, dict) and books._asin(card.get("primary_asin")):
                     author_cards.setdefault(card["primary_asin"], card)
@@ -437,6 +459,8 @@ async def crawl_author_catalogue(
         traversal = attempt.get("browser_traversal")
         if traversal:
             rendered_end_observations.append({"url": final_url, **traversal})
+        if attempt.get("catalogue_read_denied"):
+            break
         for next_url in discovered["next_pages"]:
             following = _author_page(next_url, marketplace, author_id)
             if not following:
@@ -458,7 +482,8 @@ async def crawl_author_catalogue(
 
     metadata_queue = deque(candidates) if include_metadata else deque()
     metadata_queued = set(metadata_queue)
-    while metadata_queue:
+    catalogue_denied = any(page["status"] == "blocked" or page.get("catalogue_read_denied") for page in pages)
+    while metadata_queue and not catalogue_denied:
         if "time_limit" in stop_reasons or deadline <= loop.time():
             stop("time_limit")
             break

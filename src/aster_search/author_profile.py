@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import parse_qsl, unquote, urlsplit, urlunsplit
@@ -255,6 +255,9 @@ class _State:
                 self.limits.add("unresolved_card_identity")
                 continue
             key = card["primary_asin"]
+            for link in card["links"]:
+                if identity[3]:
+                    link["observed_in_allbooks"] = True
             old = self.cards.get(key)
             if old:
                 card["title"] = card["title"] or old["title"]
@@ -269,6 +272,8 @@ class _State:
                         by_url[link["url"]] = link
                     else:
                         previous = by_url[link["url"]]
+                        if link.get("observed_in_allbooks"):
+                            previous["observed_in_allbooks"] = True
                         previous["text"] = previous["text"] or link["text"]
                         previous["label"] = previous["label"] or link["label"]
                 if len(by_url) > MAX_LINKS_PER_CARD:
@@ -486,6 +491,7 @@ async def _wait_for_growth(
 async def expand_author_page(
     page: Any, *, max_actions: int = 40, wait_ms: int = 5000,
     deadline_seconds: int = 180, should_stop: Callable[[], bool] | None = None,
+    on_allbooks_loaded: Callable[[], Awaitable[None]] | None = None,
 ) -> dict:
     """Expand an already-open page using fixed, observed catalogue controls.
 
@@ -533,6 +539,8 @@ async def expand_author_page(
                     await page.goto(target, wait_until="domcontentloaded", timeout=30_000)
                     state.stage = "allbooks_snapshot"
                     await _snapshot(page, state)
+                    if on_allbooks_loaded is not None and not (should_stop and should_stop()):
+                        await on_allbooks_loaded()
                     state.stage = "allbooks_settle"
                     await page.wait_for_timeout(wait_ms)
                     state.stage = "allbooks_snapshot"

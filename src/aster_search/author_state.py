@@ -182,6 +182,131 @@ def _asins(value: Any, diagnostics: Counter) -> list[str]:
     return list(result)
 
 
+class AllBooksIdentifiers:
+    """Listed and requested primary IDs for one author's All Books grid."""
+
+    def __init__(self, source_url: str):
+        self.identity = _source_identity(source_url)
+        self.listed: dict[str, str] = {}
+        self.requested: dict[str, str] = {}
+        self.truncated = False
+        self.responses_used = 0
+        self.responses_omitted = 0
+
+    def matches_grid(self, envelope: dict) -> bool:
+        if self.identity is None or not isinstance(envelope, dict):
+            return False
+        _, marketplace, author = self.identity
+        context = _dict(envelope.get("pageContext"))
+        request = _dict(envelope.get("requestContext"))
+        paths = (f"/author/{author}", f"/author/{author}/allbooks")
+        return (
+            envelope.get("sectionType") == "AuthorAllBooksProductGrid"
+            and envelope.get("widgetType") == "ProductGrid"
+            and context.get("storeType") == "AUTHOR"
+            and context.get("authorId") == author
+            and context.get("afid", author) == author
+            and context.get("rootPagePath") == f"/author/{author}"
+            and context.get("pagePath") in paths
+            and marketplace in MARKETPLACE_IDS
+            and request.get("obfuscatedMarketplaceId")
+            == MARKETPLACE_IDS[marketplace]
+        )
+
+    def record(self, content: dict, basis: str) -> None:
+        for name, seen in (("ASINList", self.listed), ("requestedAsins", self.requested)):
+            values = content.get(name)
+            if not isinstance(values, list):
+                continue
+            self.truncated |= len(values) > MAX_ASINS
+            for value in values[:MAX_ASINS]:
+                asin = _asin(value)
+                if asin and asin not in seen:
+                    if len(seen) >= MAX_ASINS:
+                        self.truncated = True
+                        break
+                    seen[asin] = basis
+
+    def observe_response(self, body: bytes, request_body: str) -> None:
+        """Read only an already authorized, successful and fulfilled grid response."""
+        self.responses_omitted += 1
+        if not isinstance(body, bytes) or len(body) > 5_000_000 or not isinstance(request_body, str) or len(request_body) > 65_536:
+            return
+        try:
+            text = body.decode("utf-8").strip()
+            if not text.startswith("{") or _json_end(text, 0) != len(text):
+                return
+            response = json.loads(text, object_pairs_hook=_unique_object, parse_constant=_reject_constant)
+            request = json.loads(request_body, object_pairs_hook=_unique_object, parse_constant=_reject_constant)
+        except (UnicodeError, ValueError, RecursionError):
+            return
+        if not (self.matches_grid(response) and self.matches_grid(request)):
+            return
+        if not all(response.get(key) == request.get(key) == expected for key, expected in (
+            ("productGridType", "ma"), ("endpoint", "ajax-data"), ("isManualGrid", True),
+            ("includeOutOfStock", True),
+        )):
+            return
+        listed, requested = response.get("ASINList"), response.get("requestedAsins")
+        if not isinstance(listed, list) or not isinstance(requested, list):
+            return
+        if max(len(listed), len(requested)) > MAX_ASINS:
+            self.truncated = True
+            return
+        if not all(isinstance(asin, str) and _asin(asin) == asin for asin in listed + requested):
+            return
+        if not set(requested).issubset(listed) or response.get("isSuccess", True) is not True:
+            return
+        if "ASINList" in request:
+            if request["ASINList"] != listed or listed != requested or response.get("allProductsReturned") is not True:
+                return
+            basis = "explicit_asin_response"
+        else:
+            search = request.get("authorSearch")
+            if (not isinstance(search, dict) or type(search.get("page")) is not int
+                    or not 1 <= search["page"] <= 100 or response.get("isSuccess") is not True
+                    or response.get("authorSearch") != search):
+                return
+            basis = f"author_search_response_page_{search['page']}"
+        self.record(response, basis)
+        self.responses_omitted -= 1
+        self.responses_used += 1
+
+    def compare(self, cards: list[dict]) -> dict:
+        rendered = set()
+        linked_from: dict[str, dict[str, None]] = {}
+        for card in cards:
+            if not isinstance(card, dict) or card.get("observed_in_allbooks") is not True:
+                continue
+            primary = _asin(card.get("primary_asin"))
+            if not primary:
+                continue
+            rendered.add(primary)
+            for link in card.get("links", []):
+                if isinstance(link, dict) and link.get("observed_in_allbooks") is True:
+                    product = _product_url(link.get("url"))
+                    if product and product["marketplace"] == self.identity[1]:
+                        asin = product["asin"]
+                        if asin != primary and asin in self.listed:
+                            linked_from.setdefault(asin, {})[primary] = None
+        return {
+            "listed_primary_asins": [
+                {"asin": asin, "first_source": source, "observed_as_card_primary": asin in rendered,
+                 "linked_from_other_allbooks_cards": list(linked_from.get(asin, {}))}
+                for asin, source in self.listed.items()
+            ],
+            "requested_asins": [{"asin": asin, "first_source": source}
+                                for asin, source in self.requested.items()],
+            "distinct_listed_count": len(self.listed),
+            "distinct_requested_count": len(self.requested),
+            "observed_allbooks_card_count": len(rendered),
+            "listed_without_own_observed_card_count": len(self.listed.keys() - rendered),
+            "responses_used": self.responses_used,
+            "responses_omitted": self.responses_omitted,
+            "identifier_limit_hit": self.truncated,
+        }
+
+
 def _binding(value: Any) -> tuple[str | None, str | None]:
     value = _dict(value)
     label = _label(value.get("displayString"), 100)
@@ -434,7 +559,9 @@ def _card(product: dict, author_id: str, conflicting_asins: set[str]) -> dict:
     }
 
 
-def extract_author_state(script_texts: str | list[str], source_url: str) -> dict:
+def extract_author_state(
+    script_texts: str | list[str], source_url: str, *, allbooks: AllBooksIdentifiers | None = None
+) -> dict:
     """Return bounded catalogue claims from supplied public script text only."""
     identity = _source_identity(source_url)
     if identity is None:
@@ -521,6 +648,8 @@ def extract_author_state(script_texts: str | list[str], source_url: str) -> dict
             if content.get("isSuccess") is False:
                 diagnostics["catalogue_state_reports_failure"] += 1
                 continue
+            if allbooks is not None and content.get("isSuccess") is True and allbooks.matches_grid(config):
+                allbooks.record(content, "embedded_grid")
             grids.append((section, content))
         if attempts > MAX_CONFIGS:
             break
