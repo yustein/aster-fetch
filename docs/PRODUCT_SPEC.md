@@ -5,12 +5,15 @@ the [roadmap](ROADMAP.md) separates implemented features from later work.
 
 ## Current implementation boundary
 
-The 0.2 development line implements fourteen MCP tools and CLI workflows for
+The 0.3 development line provides fourteen default MCP tools and CLI workflows for
 provider search, HTTP/browser retrieval, fixed public Amazon author expansion,
 public embedded-state parsing, metadata, explicit rankings, local inventory and
 evidence-based store suggestions. Inventory checkpoints preserve observation
 history; resumable enrichment and JSON/CSV export are available through the CLI.
-The pure MCP inventory/store tools neither fetch nor write files.
+The inventory reconciliation and bookstore recommendation tools use supplied data.
+An optional project store adds three MCP tools to save, retrieve and delete
+source observations. Each observation retains its citation and the time supplied
+by the caller.
 
 The broader requirements below remain the product direction. Complete author
 coverage, automatic international edition matching, geolocation, a website widget,

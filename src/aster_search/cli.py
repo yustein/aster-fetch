@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import logging
 import sys
 from pathlib import Path
 
@@ -235,6 +236,9 @@ def _enrich_command(args) -> dict:
 
 
 def main() -> None:
+    # HTTPX logs full query URLs at INFO; debug transport traces can include private headers.
+    for logger_name in ("httpx", "httpcore"):
+        logging.getLogger(logger_name).setLevel(logging.WARNING)
     parser = argparse.ArgumentParser(description="Aster Search self-hosted MCP")
     parser.add_argument("--version", action="version", version=__version__)
     commands = parser.add_subparsers(dest="command")
@@ -301,7 +305,7 @@ def main() -> None:
         "search", help="Search through an operator-configured provider"
     )
     search_cmd.add_argument("query")
-    search_cmd.add_argument("--provider", choices=("auto", "searxng", "brave"), default="auto")
+    search_cmd.add_argument("--provider", choices=("auto", "searxng", "brave", "keenable"), default="auto")
     search_cmd.add_argument("--site")
     search_cmd.add_argument("--max-results", type=int, default=10)
     args = parser.parse_args()

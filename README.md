@@ -108,7 +108,16 @@ search:
 ```
 
 Alternatively set `ASTER_SEARCH_BRAVE_API_KEY` to your own key and select
-`--provider brave`. Costs and terms come from your provider. An unconfigured
+`--provider brave`. Set `ASTER_SEARCH_KEENABLE_ENABLED=1` to enable the free
+Keenable public API with `--provider keenable`. This sends search queries to
+Keenable with the application name `Aster Search`. Its documented keyless limit
+is 1,000 requests per hour and 10 per second per endpoint and public IP.
+Results carry the source URL, provider-reported publication and acquisition times
+where available, and the time Aster ran the search. Fetch the source to verify
+current page content. See the [Keenable keyless API guide](https://docs.keenable.ai/guides/keyless-access).
+
+When several providers are enabled, `auto` prefers SearXNG, then Brave, then
+Keenable. Select a provider explicitly to override that order. An unconfigured
 server returns `not_configured`, never fabricated results. The trusted-origins
 setting applies only to your configured search service; it never opens private
 network access through `fetch_page`.
@@ -199,6 +208,38 @@ and a manifest of file hashes. A supplied baseline measures reference coverage;
 it cannot certify an entire bibliography. See the
 [inventory workflow and schemas](docs/INVENTORY.md).
 
+### Save project source observations
+
+On POSIX, provision a dedicated service account and a directory under its control
+for each client/project trust boundary. A typical deployment sets up the directory
+and starts the MCP process under that account:
+
+```bash
+install -d -m 0700 /absolute/private/project-observations
+export ASTER_SEARCH_OBSERVATION_DIR=/absolute/private/project-observations
+.venv/bin/aster-search serve
+```
+
+This enables three tools and sets `capabilities().project_observations` to true.
+The service owns the SQLite file. Every caller authorized for that instance can
+access observations in its store. For HTTP, protect the backend with the dedicated
+token and restrict access at the gateway. Grant write access only to principals
+authorized to save and delete evidence for the project. For separate principals
+or projects with independent access policies, run separate service instances
+with separate credentials and directories.
+
+Call `save_source_observation` with a new UUID, an HTTP(S) source URL, an ISO 8601
+observation time including its timezone, and a note of up to 4096 characters.
+Save the returned revision. A replay with the same UUID and contents returns the
+existing revision. Different contents with that UUID return `conflict`. A store
+holds up to 4096 observations. A full store returns `limit_reached`.
+`get_source_observation` returns the submitted citation, note, UTC observation
+time, service save time, and `caller_supplied_unverified` provenance. These tools
+perform no network requests. Treat the note as untrusted source text. Record public
+evidence only and keep private records, credentials, and signed URLs out of notes.
+`delete_source_observation` requires the observation UUID and its exact revision.
+A successful deletion returns `deleted: true`, and a later read returns `not_found`.
+
 ### HTTP transport
 
 Generate a dedicated random token and keep it in your shell or secret manager:
@@ -241,11 +282,15 @@ enable the experimental browser worker.
 
 ## MCP tools
 
-The server exposes fourteen tools. Inventory files and enrichment jobs are local
-CLI operations; no MCP tool accepts an arbitrary filesystem path.
+The server exposes fourteen tools by default. Enabling project observation storage
+adds three tools for a total of seventeen. Inventory files and enrichment jobs are
+local CLI operations.
 
 | Tool | Behavior |
 | --- | --- |
+| `save_source_observation` (optional) | Persist one public source note under a caller-supplied UUID. |
+| `get_source_observation` (optional) | Read one note and its provenance from the configured project. |
+| `delete_source_observation` (optional) | Remove one note by UUID and matching revision. |
 | `capabilities` | Report version and configured features without exposing secrets. |
 | `search_web` | Search an operator-configured provider. |
 | `fetch_page` | Read one public page as Markdown/text with provenance. |

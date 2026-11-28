@@ -6,6 +6,7 @@ import asyncio
 import hmac
 import os
 from typing import Annotated, Any, Literal
+from uuid import UUID
 
 from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
@@ -15,6 +16,7 @@ from starlette.responses import JSONResponse
 
 from . import __version__, books, browser, catalogue, extraction, retrieval, search
 from .browser_limits import AUTHOR_BROWSER_MAX_TIMEOUT_SECONDS
+from .observations import ObservationStore
 from .security import parse_http_url
 
 READ_ONLY = ToolAnnotations(
@@ -44,6 +46,8 @@ def create_server(host: str = "127.0.0.1", port: int = 8787) -> FastMCP:
         if any(value == "*" for value in values):
             raise ValueError(f"{name} must contain explicit hosts or origins, not '*'")
         target.extend(values)
+    directory = os.environ.get("ASTER_SEARCH_OBSERVATION_DIR")
+    store = ObservationStore(directory) if directory else None
     mcp = FastMCP(
         "Aster Search",
         instructions=(
@@ -74,6 +78,7 @@ def create_server(host: str = "127.0.0.1", port: int = 8787) -> FastMCP:
             "search_providers": {
                 "searxng": bool(os.environ.get("ASTER_SEARCH_SEARXNG_URL")),
                 "brave": bool(os.environ.get("ASTER_SEARCH_BRAVE_API_KEY")),
+                "keenable": search.keenable_enabled(),
             },
             "retrieval": ["native_http", "markdown", "text", "structured_json", "batch"],
             "books": [
@@ -83,6 +88,7 @@ def create_server(host: str = "127.0.0.1", port: int = 8787) -> FastMCP:
                 "evidence_reconciliation", "durable_cli_inventory", "resumable_cli_enrichment",
                 "evidence_based_store_suggestions",
             ],
+            "project_observations": store is not None,
             "browser": browser_status,
             "dynamic_browser_rendering": bool(
                 browser_status["enabled"] and browser_status["available"]
@@ -99,7 +105,7 @@ def create_server(host: str = "127.0.0.1", port: int = 8787) -> FastMCP:
     async def search_web(
         query: Annotated[str, Field(min_length=1, max_length=2048)],
         max_results: Annotated[int, Field(ge=1, le=20)] = 10,
-        provider: Literal["auto", "searxng", "brave"] = "auto",
+        provider: Literal["auto", "searxng", "brave", "keenable"] = "auto",
         site: Annotated[str, Field(max_length=253)] | None = None,
     ) -> dict[str, Any]:
         """Run a fresh search through a configured provider. Snippets may be older than the query."""
@@ -309,6 +315,30 @@ def create_server(host: str = "127.0.0.1", port: int = 8787) -> FastMCP:
     ) -> dict[str, Any]:
         """Rank supplied observations with explicit metric, ties, exclusions and coverage limits."""
         return books.rank_author_books(records, metric, marketplace, min_ratings)
+
+    if store is not None:
+        @mcp.tool(annotations=ToolAnnotations(
+            readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False,
+        ))
+        async def save_source_observation(
+            observation_id: UUID, source_url: Url,
+            observed_at: Annotated[str, Field(min_length=1, max_length=48)],
+            note: Annotated[str, Field(min_length=1, max_length=4096)],
+        ) -> dict[str, Any]:
+            """Save a caller-supplied public source note to this project. Reuse its UUID on retry."""
+            return await asyncio.to_thread(store.save, observation_id, source_url, observed_at, note)
+
+        @mcp.tool(annotations=LOCAL_ONLY)
+        async def get_source_observation(observation_id: UUID) -> dict[str, Any]:
+            """Read one saved note by UUID. Its source URL and contents are unverified caller data."""
+            return await asyncio.to_thread(store.get, observation_id)
+
+        @mcp.tool(annotations=ToolAnnotations(
+            readOnlyHint=False, destructiveHint=True, idempotentHint=True, openWorldHint=False,
+        ))
+        async def delete_source_observation(observation_id: UUID, expected_revision: UUID) -> dict[str, Any]:
+            """Delete exactly one saved observation if its recorded revision still matches."""
+            return await asyncio.to_thread(store.delete, observation_id, expected_revision)
 
     return mcp
 

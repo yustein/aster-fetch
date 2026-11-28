@@ -6,7 +6,8 @@ feature has passed a live retailer test or that all planned product goals are co
 
 ## Implemented
 
-The server exposes fourteen MCP tools. They cover configured SearXNG/Brave search,
+The server exposes fourteen MCP tools by default. They cover configured SearXNG,
+Brave or Keenable search,
 native HTTP retrieval, optional dynamic rendering, batches, supplied-HTML extraction,
 Amazon metadata, observed author discovery/traversal, ISBN validation, explicit
 ranking, pure inventory reconciliation and pure bookstore recommendations.
@@ -23,8 +24,13 @@ explicit denial. It does not solve challenges or import authenticated sessions.
 Local inventory import, atomic checkpoints, JSON/CSV exports and resumable metadata
 enrichment are implemented. Records keep marketplace/ASIN identity, explicit work
 relationships, field provenance, conflicts and distinct author-evidence levels.
-A failed refresh cannot silently delete an older book. Filesystem operations are
-CLI-only; the MCP reconciler operates on supplied data.
+A failed refresh cannot silently delete an older book. Catalogue files are managed through the CLI. The MCP reconciler operates on supplied data.
+
+Operators can separately enable a private project store for source observations.
+This adds three MCP tools to save, read and delete a note with its source URL and
+observation time. Saves support idempotent retries. Deletion requires the stored
+revision. Each store belongs to one project and shares its contents with the
+clients authorized for that project.
 
 Bookstore recommendations use supplied evidence, country and format preferences,
 with stale/unknown/unavailable options labelled. They do not geolocate, crawl missing
@@ -41,7 +47,7 @@ The tests cover request/DNS/redirect boundaries, budgets, malformed metadata,
 identity and author mismatches, unknown values, rating scope, partial catalogue
 reporting, cumulative cards, embedded-state sanitization, inventory revision guards,
 resume/cancellation behavior, safe export, and recommendation evidence/freshness.
-An actual subprocess MCP client initializes, lists all fourteen tools and invokes
+An actual subprocess MCP client initializes, lists the default tools and invokes
 representative success and invalid-input paths, including the two pure-data tools.
 
 Real subprocess tests verify cleanup of tracked detached descendants on success,

@@ -13,6 +13,12 @@ from .retrieval import RetrievalError, request_bytes, utc_now
 from .security import URLRejected, parse_http_url, url_origin
 
 BRAVE_ENDPOINT = "https://api.search.brave.com/res/v1/web/search"
+KEENABLE_ENDPOINT = "https://api.keenable.ai/v1/search/public"
+
+
+def keenable_enabled() -> bool:
+    """Operators must opt in to sending queries to the public Keenable API."""
+    return os.environ.get("ASTER_SEARCH_KEENABLE_ENABLED") == "1"
 
 
 def _site_domain(site: str | None) -> str | None:
@@ -53,7 +59,7 @@ def _plain_snippet(value: object) -> str:
 async def search_web(
     query: str, max_results: int = 10, provider: str = "auto", site: str | None = None
 ) -> dict:
-    """Query an operator-configured SearXNG instance or Brave Search API.
+    """Query an operator-configured SearXNG, Brave Search or Keenable provider.
 
     SearXNG needs JSON format enabled. A private SearXNG origin must additionally
     appear in ASTER_SEARCH_TRUSTED_SEARCH_ORIGINS. No default public instance,
@@ -80,27 +86,27 @@ async def search_web(
             or not 1 <= max_results <= 20
         ):
             raise ValueError("max_results must be an integer between 1 and 20")
-        if provider not in {"auto", "searxng", "brave"}:
-            raise ValueError("provider must be auto, searxng or brave")
+        if provider not in {"auto", "searxng", "brave", "keenable"}:
+            raise ValueError("provider must be auto, searxng, brave or keenable")
         site = _site_domain(site)
     except ValueError as exc:
         result.update(error_code="invalid_argument", error=str(exc))
         return result
     searxng = os.environ.get("ASTER_SEARCH_SEARXNG_URL", "").strip()
     brave_key = os.environ.get("ASTER_SEARCH_BRAVE_API_KEY", "").strip()
+    configured = {"searxng": bool(searxng), "brave": bool(brave_key), "keenable": keenable_enabled()}
     selected = provider
     if provider == "auto":
-        selected = "searxng" if searxng else "brave" if brave_key else "auto"
+        selected = next((name for name, enabled in configured.items() if enabled), "auto")
     result["provider"] = selected
-    if (
-        selected == "auto"
-        or (selected == "searxng" and not searxng)
-        or (selected == "brave" and not brave_key)
-    ):
+    if not configured.get(selected):
         result.update(
             status="not_configured",
             error_code="search_provider_not_configured",
-            error="Configure ASTER_SEARCH_SEARXNG_URL or ASTER_SEARCH_BRAVE_API_KEY to enable search.",
+            error=(
+                "Configure ASTER_SEARCH_SEARXNG_URL, ASTER_SEARCH_BRAVE_API_KEY "
+                "or ASTER_SEARCH_KEENABLE_ENABLED=1 for the selected search provider."
+            ),
         )
         return result
     full_query = f"site:{site} {query.strip()}" if site else query.strip()
@@ -120,6 +126,17 @@ async def search_web(
                 + urlencode({"q": full_query, "format": "json", "categories": "general"})
             )
             trusted = _trusted_search_origins()
+        elif selected == "keenable":
+            params = {
+                "query": query.strip(),
+                "max_results": str(max_results),
+                "snippet_max_length": "2000",
+                "disable_cards": "true",
+            }
+            if site:
+                params["site"] = site
+            url = KEENABLE_ENDPOINT + "?" + urlencode(params)
+            headers["X-Keenable-Title"] = "Aster Search"
         else:
             url = BRAVE_ENDPOINT + "?" + urlencode({"q": full_query, "count": max_results})
             headers["X-Subscription-Token"] = brave_key
@@ -153,11 +170,11 @@ async def search_web(
         data = json.loads(response.content)
         if not isinstance(data, dict):
             raise ValueError("Unexpected provider response shape.")
-        raw_results = (
-            data.get("results", [])
-            if selected == "searxng"
-            else data.get("web", {}).get("results", [])
-        )
+        if selected == "brave":
+            raw_results = data.get("web", {}).get("results", [])
+        else:
+            raw_results = data.get("results")
+        snippet_field = {"searxng": "content", "brave": "description", "keenable": "snippet"}[selected]
         if not isinstance(raw_results, list):
             raise ValueError("Unexpected provider results shape.")
         seen: set[str] = set()
@@ -173,17 +190,17 @@ async def search_web(
                 {
                     "title": _plain_snippet(item.get("title", ""))[:1000],
                     "url": item_url,
-                    "snippet": _plain_snippet(
-                        item.get("content" if selected == "searxng" else "description", "")
-                    ),
-                    "published_at": str(item.get("publishedDate") or item.get("page_age") or "")[
-                        :100
-                    ]
-                    or None,
+                    "snippet": _plain_snippet(item.get(snippet_field)),
+                    "published_at": str(
+                        item.get("published_at") or item.get("publishedDate") or item.get("page_age") or ""
+                    )[:100] or None,
                     "provider": selected,
                     "content_live_verified": False,
                 }
             )
+            if selected == "keenable":
+                # The provider's crawl time is independent of the publication and query times.
+                normalized[-1]["acquired_at"] = str(item.get("acquired_at") or "")[:100] or None
             if len(normalized) >= max_results:
                 break
         result.update(status="ok", results=normalized, returned_count=len(normalized), site=site)

@@ -110,6 +110,7 @@ def _worker_environment() -> dict[str, str]:
         "XDG_RUNTIME_DIR",
         "PLAYWRIGHT_BROWSERS_PATH",
         "ASTER_SEARCH_BROWSER_EXECUTABLE",
+        "ASTER_SEARCH_PROXY_LOOPBACK",
     }
     environment = {name: value for name, value in os.environ.items() if name in allowed}
     environment["PYTHONPATH"] = str(Path(__file__).resolve().parent.parent)

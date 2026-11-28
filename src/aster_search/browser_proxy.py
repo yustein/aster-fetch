@@ -18,6 +18,7 @@ import asyncio
 import contextlib
 import ipaddress
 import math
+import os
 import re
 import socket
 from collections import Counter
@@ -248,16 +249,22 @@ class PinnedConnectProxy:
     async def start(self) -> None:
         if self._server is not None or self._closed:
             raise RuntimeError("Each proxy instance can be started only once.")
+        try:
+            bind_host = ipaddress.IPv4Address(os.environ.get("ASTER_SEARCH_PROXY_LOOPBACK", "127.0.0.1"))
+        except ValueError as exc:
+            raise ValueError("Proxy listener requires an IPv4 loopback address.") from exc
+        if not bind_host.is_loopback:
+            raise ValueError("Proxy listener requires an IPv4 loopback address.")
         self._server = await asyncio.start_server(
             self._accept,
-            "127.0.0.1",
+            str(bind_host),
             0,
             family=socket.AF_INET,
             limit=MAX_HEADER_BYTES,
             backlog=self.max_concurrent_connections,
         )
         port = self._server.sockets[0].getsockname()[1]
-        self._url = f"http://127.0.0.1:{port}"
+        self._url = f"http://{bind_host}:{port}"
         self._deadline_handle = asyncio.get_running_loop().call_later(
             self.timeout_seconds, self._stop, "wall_time_budget"
         )
