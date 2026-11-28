@@ -12,7 +12,8 @@ CLI, container recipe, security guidance and a Python 3.11/3.12 CI workflow.
 
 ## Verification completed
 
-- 144 offline tests pass with the committed dependency set on Python 3.12.
+- 144 offline tests pass with the committed dependency set on both Python 3.11
+  and Python 3.12.
 - Ruff passes, and both source distribution and wheel build successfully.
 - An actual subprocess MCP client initializes, lists all ten tools and calls the
   ISBN, fetch, search and batch-validation paths.
@@ -23,14 +24,22 @@ CLI, container recipe, security guidance and a Python 3.11/3.12 CI workflow.
 
 ## Integration status
 
-Live native retrieval requires an environment with outbound DNS and HTTPS. The
-initial development sandbox did not resolve the smoke-test hostname; a live host
-check is tracked separately. Search adapters have mocked protocol coverage but
-need an operator-configured SearXNG or Brave account for live search. No claim of
-successful Amazon access or complete author discovery follows from fixture tests.
+Live native retrieval passed on a Linux self-hosted workstation running Python
+3.14.4, using implementation commit `50e1526ebfd53077005cc068d66c6f0548a11dfe`.
+At approximately 08:12 UTC on 28 November 2026:
+
+| Source | Result |
+| --- | --- |
+| `https://example.com` | HTTP 200, live content, title and 156 Markdown characters. |
+| `https://thecode.wiki/books/` | HTTP 200, live content, title and 2,210 extracted characters; requested 1,500-character cap correctly reported truncation and partial content. |
+
+Search adapters have mocked protocol coverage but need an operator-configured
+SearXNG or Brave account for live search. No claim of successful Amazon access or
+complete author discovery follows from fixture or general-page tests.
 
 Container files are supplied; a container build/run has not yet been verified.
-The CI workflow is supplied; its remote result must be checked independently.
+The hosted CI workflow did not reach its test steps. Local verification above is
+reported separately; it is not presented as a passing GitHub-hosted run.
 
 ## Next milestone
 
