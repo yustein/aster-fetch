@@ -117,7 +117,7 @@ def create_server(host: str = "127.0.0.1", port: int = 8787) -> FastMCP:
         max_chars: Chars = 20_000,
         max_scrolls: Annotated[int, Field(ge=0, le=100)] = 4,
         wait_ms: Annotated[int, Field(ge=100, le=8000)] = 500,
-        timeout_seconds: Annotated[int, Field(ge=5, le=300)] = 35,
+        timeout_seconds: Annotated[int, Field(ge=5, le=600)] = 35,
         interaction_profile: Literal["none", "amazon_author"] = "none",
         max_actions: Annotated[int, Field(ge=1, le=40)] = 40,
     ) -> dict[str, Any]:
@@ -273,7 +273,7 @@ def create_server(host: str = "127.0.0.1", port: int = 8787) -> FastMCP:
         max_books: Annotated[int, Field(ge=1, le=1000)] = 100,
         include_metadata: bool = False,
         max_scrolls: Annotated[int, Field(ge=0, le=10)] = 4,
-        timeout_seconds: Annotated[int, Field(ge=5, le=300)] = 120,
+        timeout_seconds: Annotated[int, Field(ge=5, le=600)] = 120,
         expected_asins: Annotated[
             list[Annotated[str, Field(pattern=r"^[A-Za-z0-9]{10}$")]],
             Field(min_length=1, max_length=1000)

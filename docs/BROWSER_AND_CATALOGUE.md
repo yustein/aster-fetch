@@ -64,7 +64,7 @@ native transport. Set `AUTHOR_URL` to an actual observed public storefront URL:
 ```bash
 export ASTER_SEARCH_BROWSER_TRANSPORT=native
 uv run --frozen aster-search render "$AUTHOR_URL" \
-  --profile amazon_author --wait-ms 5000 --timeout 240 \
+  --profile amazon_author --wait-ms 5000 --timeout 600 \
   --max-actions 40 --max-chars 100000 > author-result.json
 ```
 
@@ -77,6 +77,10 @@ for resulting growth; the uncertain click is never blindly redispatched.
 
 The page's author-grid POST must match the fixed origin, endpoint, widget and
 requested author context. It cannot carry an arbitrary caller-supplied payload.
+Pagination supports both initial `ASINList` batches and later bounded
+`authorSearch` page requests through the same fixed `/juvec` read operation.
+The search branch permits only the observed catalogue fields, empty keywords and
+bounded page/page-size values; it does not enable arbitrary searches or endpoints.
 An explicit access denial, including an HTTP-200 challenge page, stops further
 catalogue read requests. No challenge solver, stealth setting, credential import
 or automatic transport fallback is provided.
@@ -99,7 +103,7 @@ labelled as such; it is not equivalent to a clicked or verified product listing.
 | Setting | Generic rendering | Author profile |
 | --- | --- | --- |
 | Default overall deadline | 35 seconds | 35 seconds unless increased explicitly |
-| Maximum overall deadline | 60 seconds | 300 seconds |
+| Maximum overall deadline | 60 seconds | 600 seconds |
 | Settling input | 100–2,000 ms; default 500 | 100–8,000 ms; initial settle at least 5,000 |
 | Scroll input ceiling | 10 | 100 accepted; fixed adapter is governed by action budget |
 | Catalogue actions | None | Up to 40; includes observed All Books navigation |
@@ -116,12 +120,12 @@ be partial. Stable scrolling is an observation, not a completeness test.
 listing metadata. HTTP is the default. Its browser mode selects the fixed author
 profile, so native transport must be configured. Defaults are five pages, 100
 listing candidates and 120 seconds; ceilings are 20 pages, 1,000 candidates and
-300 seconds. A browser catalogue page receives at most 240 seconds within that
+600 seconds. A browser catalogue page receives at most 600 seconds within that
 overall run deadline. Metadata shares the same deadline.
 
 ```bash
 uv run --frozen aster-search catalogue "$AUTHOR_URL" \
-  --mode browser --max-books 100 --timeout 240 \
+  --mode browser --max-books 100 --timeout 600 \
   --checkpoint /absolute/data/catalogue.json
 ```
 

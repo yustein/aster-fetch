@@ -386,9 +386,9 @@ async def render_document(
         if (
             isinstance(timeout_seconds, bool)
             or not isinstance(timeout_seconds, int)
-            or not 5 <= timeout_seconds <= (300 if author_profile else 60)
+            or not 5 <= timeout_seconds <= (600 if author_profile else 60)
         ):
-            raise ValueError("timeout_seconds must be an integer between 5 and 60")
+            raise ValueError(f"timeout_seconds must be an integer between 5 and {600 if author_profile else 60}")
         if allowed_hosts is not None and parse_http_url(url).host not in allowed_hosts:
             raise URLRejected("host_not_allowed", "The destination is outside the permitted hosts.")
     except URLRejected as exc:

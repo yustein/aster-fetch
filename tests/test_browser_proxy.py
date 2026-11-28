@@ -179,7 +179,7 @@ async def test_numeric_pinning_and_tls_bytes_are_unchanged(listener):
     resolver = AsyncMock(return_value=public_target())
     connector = AsyncMock(return_value=(stream(response_tls), origin))
     client = MemoryWriter()
-    async with PinnedConnectProxy(_resolver=resolver, _connector=connector) as proxy:
+    async with PinnedConnectProxy(_resolver=resolver, _connector=connector, timeout_seconds=600) as proxy:
         assert proxy.url == "http://127.0.0.1:49152"
         proxy._accept(stream(connect_header(extra="User-Agent: Example\r\n") + request_tls), client)
         await settle(proxy)
@@ -368,7 +368,7 @@ async def test_buffered_writer_is_aborted_if_graceful_close_stalls(listener):
         {"max_connections": True},
         {"max_concurrent_connections": 33},
         {"max_bytes": 80_000_001},
-        {"timeout_seconds": 301},
+        {"timeout_seconds": 601},
         {"timeout_seconds": float("nan")},
         {"idle_timeout_seconds": 0},
     ],

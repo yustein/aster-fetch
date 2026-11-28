@@ -140,7 +140,7 @@ async def test_observed_allbooks_then_growth_preserves_card_aliases_and_provenan
         frame([card(A)], more=True, advance_on_click=2),
         frame([card(A), card(B)], count=2),
     ], url=HOME + "?private=not-output")
-    result = await profile.expand_author_page(page)
+    result = await profile.expand_author_page(page, deadline_seconds=600)
     assert page.gotos == [ALLBOOKS + "?ref_=observed"]
     assert page.clicks == 1
     assert result["observed_card_count"] == 2
@@ -328,7 +328,7 @@ async def test_unexpected_navigation_preserves_prior_evidence_and_stops():
 @pytest.mark.parametrize("kwargs", [
     {"max_actions": 0}, {"max_actions": 41}, {"max_actions": True},
     {"wait_ms": 99}, {"wait_ms": 8001}, {"wait_ms": False},
-    {"deadline_seconds": 0}, {"deadline_seconds": 301}, {"deadline_seconds": 1.5},
+    {"deadline_seconds": 0}, {"deadline_seconds": 601}, {"deadline_seconds": 1.5},
     {"should_stop": "untrusted script"},
 ])
 async def test_invalid_budgets_never_interact(kwargs):

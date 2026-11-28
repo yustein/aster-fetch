@@ -224,9 +224,9 @@ async def test_browser_scroll_evidence_is_not_a_complete_census():
         "scrolls_attempted": 3, "scroll_height_stable": True, "requests_attempted": 12,
         "requests_blocked": 0, "bytes_received": 1024, "limits_hit": ["scroll_limit"], "network_failures": [],
     })})
-    result = await crawl_author_catalogue(AUTHOR, mode="browser", max_scrolls=3, fetcher=fetcher)
+    result = await crawl_author_catalogue(AUTHOR, mode="browser", max_scrolls=3, timeout_seconds=600, fetcher=fetcher)
     assert fetcher.calls[0][1]["max_scrolls"] == 3
-    assert 5 <= fetcher.calls[0][1]["timeout_seconds"] <= 120
+    assert 300 < fetcher.calls[0][1]["timeout_seconds"] <= 600
     assert fetcher.calls[0][1]["interaction_profile"] == "amazon_author"
     assert result["status"] == "partial"
     assert result["completeness"]["browser_end_observations"][0]["scroll_height_stable"] is True
@@ -324,7 +324,7 @@ async def test_metadata_description_is_bounded_with_explicit_truncation():
 @pytest.mark.asyncio
 @pytest.mark.parametrize("options", [
     {"max_pages": 0}, {"max_pages": 21}, {"max_pages": True},
-    {"max_books": 1001}, {"max_scrolls": 11}, {"timeout_seconds": 301},
+    {"max_books": 1001}, {"max_scrolls": 11}, {"timeout_seconds": 601},
     {"expected_asins": []}, {"expected_asins": ["not-an-asin"]},
     {"mode": "unbounded"}, {"include_metadata": "yes"},
 ])

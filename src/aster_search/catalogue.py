@@ -22,7 +22,7 @@ from . import books, retrieval
 MAX_PAGES = 20
 MAX_BOOKS = 1000
 MAX_SCROLLS = 10
-MAX_TIMEOUT_SECONDS = 300
+MAX_TIMEOUT_SECONDS = 600
 MAX_DIAGNOSTICS = 100
 MAX_DESCRIPTION_CHARS = 4000
 MAX_REVIEW_METADATA = 5
@@ -285,7 +285,7 @@ async def crawl_author_catalogue(
             if kind == "catalogue":
                 options.update(
                     interaction_profile="amazon_author", wait_ms=5000,
-                    timeout_seconds=max(5, min(240, int(remaining))),
+                    timeout_seconds=max(5, min(MAX_TIMEOUT_SECONDS, int(remaining))),
                 )
             else:
                 options["content_profile"] = "amazon_product"

@@ -27,6 +27,9 @@ async def test_stdio_initialize_list_and_call():
                 "reconcile_book_records", "recommend_bookstores",
             }
             assert all(tool.annotations.readOnlyHint for tool in tools.tools)
+            for tool in tools.tools:
+                if tool.name in {"render_page", "crawl_author_catalogue"}:
+                    assert tool.inputSchema["properties"]["timeout_seconds"]["maximum"] == 600
             pure_tools = {tool.name: tool for tool in tools.tools if tool.name in {
                 "reconcile_book_records", "recommend_bookstores",
             }}

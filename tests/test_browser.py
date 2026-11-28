@@ -351,7 +351,7 @@ async def test_worker_exit_timeout_and_cancellation_reap_child_group(monkeypatch
         def terminated():
             try:
                 return stat.read_text().split()[2] == "Z"
-            except FileNotFoundError:
+            except (FileNotFoundError, ProcessLookupError):
                 return True
 
         for _ in range(100):
