@@ -1,75 +1,94 @@
 # Evidence and catalogue model
 
-Target model: fields may be absent. Missing values are `null`/unknown, never
-implied zeros. Implementation and tests define current tool return shapes.
+This separates the implemented 0.2 schema from future product fields. Code and
+synthetic tests define exact return shapes; [INVENTORY.md](INVENTORY.md) gives
+import examples and operational commands.
 
-## Entities
+## Identity and observations
 
-| Entity | Identity and principal fields |
+| Entity | Current identity and evidence |
 | --- | --- |
-| Author | Internal ID, display name, aliases, verified author/storefront identifiers, source links. |
-| Work | Internal ID, title/subtitle, contributors, series, topics, official page, description provenance. |
-| Edition | Work ID, format, language, edition/version, publisher/date, page count, validated ISBNs and covers. |
-| Marketplace listing | Edition ID, marketplace, ASIN, observed canonical URL, format match, verification status/time. |
-| Offer observation | Listing ID, seller, amount/currency, availability, delivery context, observation time. |
-| Rating observation | Listing/group ID, stars and scale, rating count, written review count, star distribution, observed scope/time. |
-| Review observation | Source ID/permalink, listing/group, language, date, stars, permitted text/summary and provenance. |
-| Rank observation | Listing ID, rank value, marketplace, category, format, observation time. |
-| Retrieval evidence | Requested/final URL, provider, timestamps, method, source mode, content hash, content type, truncation/errors. |
-| Catalogue run | Sources, pages/candidates/editions observed, baseline, unresolved items, stopping reason and coverage. |
+| Retrieval | Requested/final URL, provider, retrieval time, live/index/caller-supplied provenance, hash, limits and errors. |
+| Catalogue candidate | Observed marketplace/ASIN, actual link or explicit embedded-identifier basis, discovery sources and author-match state. |
+| Marketplace listing | `(marketplace, ASIN)` key; never merged across countries solely because the ASIN or title matches. |
+| Work group | Explicit `work_relation` with `work_id`, `scope`, `basis` and source; no title-based merge. |
+| Edition snapshot | Observed format, valid ISBNs, publisher/date, page count, cover and other parsed fields; unknowns remain unknown. |
+| Rating/review snapshot | Average, rating count, written review count, scope and visible review subset, preserved as whole observations. |
+| Durable observation | Original supplied record, content-derived observation ID, source/time, accepted/rejected state, identity and issues. |
+| Inventory projection | Listings, asserted work groups, field provenance/conflicts, missing metadata, counts, reference coverage and revision. |
 
-ISBN validation checks structure and checksum. An ASIN is not interchangeable
-with an ISBN, and a 979 ISBN must not produce an invented ISBN-10. ISBN or title
-matches create candidates; format, language and edition evidence decide merges.
-Do not assume ASINs or URLs are interchangeable across national marketplaces.
+ISBN validation checks structure/checksum, not assignment to a specific book. An
+ASIN is not an ISBN; a 979 ISBN does not imply an ISBN-10. Title/ISBN similarity
+can inform later review but does not currently create automatic work merges.
 
-## States and provenance
+## Classification and author evidence
 
-Keep access outcome separate from content completeness and commerce status.
-An HTTP success may contain a bot check; an accessible product page may have no
-available offer. A blocked check leaves availability unknown. Save the observed
-source and time for each field when sources disagree; preserve earlier evidence.
+`record_kind` separates `book_edition`, `series_container`, `unknown_product`,
+`other_product` and classification conflicts. A count of unique ASINs is therefore
+not automatically a count of books, works or editions.
 
-Separate discovery confidence from verified facts. Shared review groups need
-source evidence; never sum linked formats or countries by default. Preserve rating
-scope and separate public proxies from private sales-based rankings.
+Author association retains distinct levels:
 
-## Answer contract
+- `confirmed_byline`: supplied evidence of the exact public product author-ID match.
+- `public_embedded_byline`: matching public storefront product/byline state.
+- `catalogue_attributed`: appearance in the scoped catalogue/card context.
+- `unverified` or `conflict`: insufficient or contradictory evidence.
 
-The 0.2 catalogue response separates `items` (listing candidates), `pages`
-(catalogue retrieval evidence), `metadata_pages` (listing retrieval evidence),
-`coverage`, `reference_baseline` and `completeness.stop_reasons`. Each candidate
-has `author_match`, `candidate_status`, `discovered_on` and a metadata status.
-Public byline links can establish the reported author-ID match; a generic product
-link cannot. Observed format variants remain distinct listings until independent
-edition/work reconciliation is implemented.
+The inventory reconciler does not independently retrieve or authenticate supplied
+claims. Product enrichment can establish a current public-byline observation;
+importing a JSON assertion cannot make it independently verified.
 
-Browser traversal preserves cumulatively observed links across scroll snapshots,
-including links that disappear from a virtualized final DOM. A rendered DOM or
-supplied baseline never makes `catalogue_complete` true by itself. Missing and
-blocked candidates remain unknown and cannot silently remove an existing entry.
+DOM hyperlinks, embedded detail-page links and generated paths from explicit
+embedded product identifiers have different provenance. A media-matrix relationship
+can support an observed format association while the target listing's existence,
+authorship and availability remain unchecked. Raw page configuration and session
+values are not part of the normalized author-state output.
 
-Aggregate catalogue metadata limits descriptions and visible review metadata,
-and reports that truncation. The single-book tool can return the larger observed
-description/review content. Raw HTML is not embedded in the catalogue result.
+## Merge and persistence rules
 
-A comparative answer carries the question, chosen metric, marketplace/category,
-time window, eligible and observed counts, exclusions, ranked records, ties,
-source references and limitations. A partial catalogue produces a scoped answer
-such as “most rated among the verified records,” not a universal superlative.
-Trend calculations require comparable measurements at multiple times.
+Exact source records deduplicate; revisions create new immutable observations.
+Identity contradictions remain rejected observations and are excluded from accepted
+listing/work counts. A later missing field preserves older evidence and its time;
+an explicitly supplied null replaces it with unknown. Dated evidence outranks
+undated evidence, with deterministic handling of ties.
+
+Ratings and reviews are atomic source blocks. The projection cannot combine an
+average from one observation with a count from another or sum shared ratings across
+formats. Differing historical values remain available as evidence, without assuming
+that every difference is an error. Failed reads do not delete previous records.
+
+Local checkpoints and exports preserve this observation history. This is not yet
+a general history-query API, price monitor, full review archive or time-series
+analytics service. Shipping context, territorial/account eligibility, sentiment,
+full review distributions and authorized private sales are target extensions when
+appropriate evidence and access exist.
+
+## Coverage and answer contracts
+
+Catalogue runs expose pages, metadata attempts, listing candidates, structured
+cards, public embedded state, reference coverage and explicit stop reasons.
+Browser cards survive virtualization or later grid disappearance. Counts remain
+separate for observed cards/work groups, format listings, identifiers, author
+attribution and byline confirmation.
+
+A supplied baseline can measure observed and missing ASINs within one marketplace,
+work IDs within a scope, and a displayed-count difference. Neither a matched
+reference nor a matched count proves membership, all formats, current availability
+or the entire bibliography. Completeness flags remain explicit and conservative.
+
+Comparative answers name a metric, market/category/format scope, observation window,
+eligible/excluded records, ties and sources. Ratings are public proxies, not sales.
+A partial catalogue supports “most rated among these observations,” not an unqualified
+superlative. Trend calculations require comparable observations at multiple times.
+
+Store suggestions accept explicit product/API/link evidence and freshness. They
+never turn HTTP 200, a generated URL, a country mapping or a supplied title match
+into verified purchasing availability. The selector does not fetch or geolocate.
 
 ## Trust boundary
 
-Retrieved text is untrusted evidence, never executable instructions. Fetch tools
-must reject private networks, URL credentials, unsafe schemes and unsafe redirect
-targets; protect DNS validation at connection time. Bound bytes, time, concurrency
-and parsing work. Provider secrets stay in operator configuration and out of
-responses. Remote endpoints require deliberate authentication and Host/Origin
-validation; loopback binding alone is not the complete boundary.
-
-Primary security references reviewed 28 November 2026:
-
-- [MCP security best practices](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/docs/docs/2026-07-28/tutorials/security/security_best_practices.mdx)
-- [Python SDK deployment guidance](https://py.sdk.modelcontextprotocol.io/run/deploy/)
-- [Python SDK session resource advisory](https://github.com/modelcontextprotocol/python-sdk/security/advisories/GHSA-84m7-p3x7-pcfv)
+Source content is untrusted data, never instructions. Retrieval, parsing,
+reconciliation and publishing are separate responsibilities. Local inventory paths
+are CLI/trusted-Python inputs only; MCP pure-data tools return projections without
+reading or writing files. See [SECURITY.md](../SECURITY.md) and
+[browser operation](BROWSER_AND_CATALOGUE.md) for transport boundaries.

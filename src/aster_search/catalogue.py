@@ -20,13 +20,13 @@ from bs4 import BeautifulSoup
 from . import books, retrieval
 
 MAX_PAGES = 20
-MAX_BOOKS = 200
+MAX_BOOKS = 1000
 MAX_SCROLLS = 10
 MAX_TIMEOUT_SECONDS = 300
 MAX_DIAGNOSTICS = 100
 MAX_DESCRIPTION_CHARS = 4000
 MAX_REVIEW_METADATA = 5
-MAX_RENDERED_LINKS = 500
+MAX_RENDERED_LINKS = 4000
 AUTHOR_PATH = re.compile(r"/author/([A-Z0-9]{10})(?:/|$)", re.I)
 TRACKING_QUERY_KEYS = frozenset({
     "ref", "ref_", "tag", "linkcode", "camp", "creative", "creativeasin",
@@ -82,6 +82,9 @@ def _public_author_match(html: str, page_url: str, market: str, author_id: str) 
         if not checked or checked[1] != market:
             continue
         observed_id = _author_id(checked[0])
+        if observed_id is None:
+            legacy = re.search(r"/e/([A-Z0-9]{10})(?:/|$)", unquote(urlsplit(checked[0]).path), re.I)
+            observed_id = legacy.group(1).upper() if legacy else None
         if observed_id:
             evidence.append({"author_id": observed_id, "url": checked[0], "source": "product_byline_link"})
     ids = {item["author_id"] for item in evidence}
@@ -196,7 +199,7 @@ async def crawl_author_catalogue(
         return {"status": "error", "error_code": "invalid_mode_or_metadata_flag"}
     if expected_asins is not None:
         if not isinstance(expected_asins, list) or not 1 <= len(expected_asins) <= MAX_BOOKS:
-            return {"status": "error", "error_code": "invalid_reference_baseline", "error": "expected_asins must contain 1 through 200 ASIN strings."}
+            return {"status": "error", "error_code": "invalid_reference_baseline", "error": "expected_asins must contain 1 through 1000 ASIN strings."}
         normalized = [books._asin(item) for item in expected_asins]
         if any(item is None for item in normalized):
             return {"status": "error", "error_code": "invalid_reference_asin"}
@@ -231,6 +234,9 @@ async def crawl_author_catalogue(
     visited: set[str] = set()
     dynamic_controls = 0
     rendered_end_observations: list[dict[str, Any]] = []
+    author_cards: dict[str, dict[str, Any]] = {}
+    author_profile_observations: list[dict[str, Any]] = []
+    author_states: list[dict[str, Any]] = []
 
     def stop(reason: str) -> None:
         if reason not in stop_reasons:
@@ -276,6 +282,13 @@ async def crawl_author_catalogue(
         options: dict[str, Any] = {"allowed_hosts": allowed_hosts}
         if mode == "browser":
             options.update(max_scrolls=max_scrolls, timeout_seconds=max(5, min(35, int(remaining))))
+            if kind == "catalogue":
+                options.update(
+                    interaction_profile="amazon_author", wait_ms=5000,
+                    timeout_seconds=max(5, min(240, int(remaining))),
+                )
+            else:
+                options["content_profile"] = "amazon_product"
         try:
             document = await asyncio.wait_for(fetcher(target, **options), timeout=remaining)
         except TimeoutError:
@@ -363,14 +376,45 @@ async def crawl_author_catalogue(
             stop("catalogue_link_scan_limit")
         if discovered["completeness"].get("control_scan_truncated"):
             stop("catalogue_control_scan_limit")
-        for product in discovered["items"]:
-            add_candidate(product, final_url, document.get("retrieved_at"), "observed_catalogue_product_link")
+        profile = document.get("author_catalogue")
+        embedded = document.get("author_state")
+        if isinstance(embedded, dict) and embedded.get("status") == "ok":
+            author_states.append(embedded)
+        structured_cards = profile.get("cards", []) if isinstance(profile, dict) else []
+        if structured_cards:
+            from .inventory import observations_from_author_cards
+            author_profile_observations.append({key: value for key, value in profile.items() if key != "cards"})
+            for card in structured_cards:
+                if isinstance(card, dict) and books._asin(card.get("primary_asin")):
+                    author_cards.setdefault(card["primary_asin"], card)
+            observations = observations_from_author_cards(
+                structured_cards, source_url=final_url, observed_at=document.get("retrieved_at") or _now(),
+            )
+            for observation in observations:
+                if observation.get("record_kind") != "book_edition":
+                    continue
+                product = books._product_url(observation.get("listing", {}).get("canonical_url"))
+                if not product:
+                    continue
+                product["title"] = observation.get("work", {}).get("title")
+                add_candidate(product, final_url, document.get("retrieved_at"), observation.get("work_relation", {}).get("basis", "observed_author_grid"))
+                if product["asin"] in candidates:
+                    item = candidates[product["asin"]]
+                    item.update(
+                        work_relation=observation.get("work_relation"),
+                        catalogue_format=observation.get("edition", {}).get("format"),
+                        candidate_status="catalogue_attributed",
+                        catalogue_observation=observation,
+                    )
+        else:
+            for product in discovered["items"]:
+                add_candidate(product, final_url, document.get("retrieved_at"), "observed_catalogue_product_link")
         # Virtualized catalogues may remove earlier cards from the final DOM.
         # Preserve the renderer's accumulated observed URLs as candidates, never
         # infer authorship or pagination authority from link text alone.
         browser_details = document.get("traversal")
         observed_links = browser_details.get("observed_links", []) if isinstance(browser_details, dict) else []
-        if isinstance(observed_links, list):
+        if isinstance(observed_links, list) and not structured_cards:
             if len(observed_links) > MAX_RENDERED_LINKS:
                 stop("rendered_link_limit")
             rendered_products = 0
@@ -465,6 +509,9 @@ async def crawl_author_catalogue(
         "mode": mode, "started_at": started_at, "finished_at": _now(),
         "limits": {"max_pages": max_pages, "max_books": max_books, "max_scrolls": max_scrolls, "timeout_seconds": timeout_seconds, "retries": 0},
         "items": items, "pages": pages, "metadata_pages": metadata_pages,
+        "author_cards": list(author_cards.values()),
+        "author_profile_observations": author_profile_observations,
+        "author_states": author_states,
         "coverage": {
             "catalogue_pages_attempted": len(pages), "catalogue_pages_succeeded": catalogue_successes,
             "metadata_pages_attempted": len(metadata_pages),
@@ -473,6 +520,7 @@ async def crawl_author_catalogue(
             "different_author_candidates": sum(item["candidate_status"] == "different_author" for item in items),
             "unverified_author_candidates": sum(not item["author_match"]["confirmed"] and item["candidate_status"] != "different_author" for item in items),
             "unvisited_queued_pages": len(queue), "pending_metadata_candidates": len(metadata_queue),
+            "observed_author_grid_work_groups": len(author_cards),
             "author_work_count": None, "catalogue_complete": False,
         },
         "reference_baseline": reference,

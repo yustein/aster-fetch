@@ -20,12 +20,37 @@ unverified planning inputs.
 
 ## Dynamic retrieval iteration
 
-The 0.2 development line adds an optional Chromium worker and bounded catalogue
-traversal. Native HTTP remains the default. Browser execution requires an explicit
-operator opt-in and is not a transparent workaround after an access denial.
-Record the observed stop reason, unsupported network requests and traversal budgets.
-Preserve candidate and confirmed author attribution as separate states, and report
-reference-list coverage without equating it to an exhaustive bibliography.
+The 0.2 development line adds an optional Linux Chromium worker and bounded
+catalogue traversal. HTTP remains the default retrieval mode; the browser's default
+transport is a validated HTTP bridge. Native Chromium HTTPS is an explicit operator
+choice through a bounded DNS-pinned CONNECT proxy, not a transparent fallback after
+an access denial. The Chromium sandbox remains enabled.
+
+The fixed native Amazon adapter may follow an observed same-author All Books link,
+expand the exact catalogue control and issue the page's narrowly validated public
+read-only author-grid POST. Arbitrary interactions and caller scripts remain out of
+scope. Preserve cumulative cards, safe embedded-state evidence and explicit stop
+reasons, including failed/uncertain clicks and denial. Private session values never
+belong in normalized output.
+
+Separate observed links, embedded identifiers, catalogue attribution, embedded
+bylines and confirmed product-byline matches. Compare supplied references without
+equating reference or display-count coverage to an exhaustive bibliography.
+
+## Inventory and store choices
+
+Local checkpoints, field provenance, conflict history, atomic JSON/CSV export and
+resumable enrichment are implemented. Disk operations stay CLI/trusted-local only;
+MCP reconciliation takes supplied records. Work grouping requires explicit source
+relationships. Ratings and reviews remain whole observations, never totals summed
+across formats. Missing or failed refreshes do not delete prior evidence.
+
+Resume skips prior attempts, including failures and interruption. An explicit
+`--refresh` starts another attempt; no automatic denial retry loop is added.
+Store recommendations are pure and use supplied country/format preferences and
+listing evidence. There is no geolocation, automatic redirect, guessed national
+store URL, or claimed purchase guarantee. A hosted widget and live international
+matching remain future integration work.
 
 ## Engineering choices for the first iteration
 
@@ -42,8 +67,8 @@ Search providers may need operator configuration, API credentials and fees.
 
 ## Proposals retained for later evaluation
 
-Permitted historical snapshots; topic and website monitors; signed webhook
-delivery; independent reader cursors; incremental catalogue synchronization;
+Broader historical snapshot/trend services; topic and website monitors; signed
+webhook delivery; independent reader cursors; scheduled catalogue synchronization;
 semantic reranking; multilingual query support; authorized publisher analytics;
 WordPress integration; dashboards; provider fallback; specialized independent
 indexes; selective Common Crawl ingestion; and evaluation-driven parser fixes.

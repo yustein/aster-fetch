@@ -2,72 +2,110 @@
 
 ## Supported development release
 
-0.2.x is an early development series. It is not a hardened multi-tenant hosted
-service. The MCP SDK dependency requires patched 1.30.0 or newer in the 1.x line.
-HTTP is stateless to avoid accumulating per-client sessions.
+0.2.x is an early development series for operator-controlled use, not a hardened
+multi-tenant hosted service. The MCP dependency is constrained to the patched
+1.30-or-newer 1.x line. HTTP is stateless; installing the package does not deploy
+a public service, OAuth enrollment or tenant accounts.
 
-## Protections
+## Public HTTP retrieval and pure-data tools
 
-- Public retrieval rejects private, loopback, link-local and special addresses,
-  mixed private/public DNS responses, URL credentials and unsupported schemes.
-- Each connection uses a validated IP with the original Host/TLS SNI. Redirects
-  are validated again; provider requests do not follow redirects.
-- Time, redirect, output and compressed/decompressed byte limits bound a request.
-- HTTP transport requires a dedicated bearer token and applies Host/Origin
-  validation. Stdio inherits the local process's trust boundary.
-- Provider credentials never become page request credentials. Arbitrary headers,
-  cookies, filesystem paths and private-target overrides are not MCP arguments.
-- Supplied HTML is parsed as data and JavaScript is not executed.
-- Pages returned to an agent are labeled untrusted. They can still contain prompt
-  injection; the caller must separate source text from its own instructions.
+Native HTTP retrieval rejects private, loopback, link-local and special addresses,
+mixed private/public DNS answers, URL credentials and unsupported schemes/ports.
+Connections use validated pinned IPs with the original Host/TLS hostname. Redirects
+are validated again; search-provider requests do not follow redirects. Deadlines,
+redirect limits and wire/decompressed-body caps bound native reads.
+
+Provider credentials are sent only to their configured provider. A private SearXNG
+service requires an explicit trusted origin in operator configuration; this never
+opens a private-target override in the general page reader. Do not trust unrelated
+private services or metadata endpoints as search origins.
+
+Supplied HTML parsing, inventory reconciliation and store recommendations do not
+execute supplied scripts or retrieve URLs. Their inputs remain unverified claims.
+Parsed text returned to an agent can still contain prompt injection: source content
+must stay separate from the caller's instructions and authorization decisions.
 
 ## Optional browser execution
 
-Browser rendering is experimental and disabled by default. It is intended for an
-operator-controlled single-user deployment. A fresh worker process and browser
-context execute public page JavaScript; this is a different trust boundary from
-the pure supplied-HTML parser. The Chromium sandbox must remain enabled.
+Browser rendering is disabled by default and requires Linux, a sandbox-capable
+Chromium and optional dependencies. A fresh process/context executes public page
+JavaScript. The Chromium sandbox stays enabled. No operator browser profile,
+persistent login cookies, provider token or ambient proxy environment is imported.
 
-HTTP bytes are supplied through the validated, DNS-pinned Python reader. The
-initial page's redirects are validated before navigation. Later redirect responses
-are denied rather than handed to Chromium to follow without another route check.
-Service workers, sockets, non-read requests, downloads and popups are restricted.
-The worker does not inherit provider tokens or existing browser cookies.
+The operator chooses one transport:
 
-Application routing, a rejecting proxy and Chromium settings are defense in depth,
-not a claim of operating-system egress isolation or immunity to browser exploits.
-Use external network and resource isolation before exposing browser rendering to
-untrusted tenants or hostile workloads. Do not disable the Chromium sandbox to
-make a failing installation appear functional. See
-[browser operation](docs/BROWSER_AND_CATALOGUE.md) for limitations and controls.
+- **Bridge:** the validated Python reader supplies HTTP bytes. Initial redirects
+  are checked before navigation; later resource redirects are denied. GET/HEAD only.
+- **Native:** Chromium uses normal end-to-end HTTPS through an ephemeral loopback
+  CONNECT proxy. Every tunnel resolves and validates public addresses, pins the
+  numeric destination, verifies the connected peer and is confined to port 443.
+  Connection, encrypted-byte, idle and wall-time budgets apply. Fresh context cookies
+  are allowed; arbitrary caller cookies and upstream proxies are not arguments.
 
-## Operator responsibilities and limitations
+Native browser routing allows GET/HEAD and, only for the fixed author profile,
+one narrowly validated public author-grid read operation. Other methods, WebSockets,
+service workers, subframe/popup documents and downloads are restricted. The fixed
+POST uses the same proxy via Playwright's API request transport, with zero redirects
+and retries. Explicit access-denial responses stop further author-grid reads.
 
-Run in a dedicated container or unprivileged account. Restrict outbound traffic
-with a firewall/proxy as defense in depth. Requests sent to public destinations can
-still disclose the requesting server's public IP and user-supplied URL/query.
-The service does not assess whether a site permits each requested use.
+The CONNECT proxy does not decrypt TLS. It cannot inspect methods, page payloads,
+redirect paths or cookies; browser policy supplies those additional restrictions.
+When a host policy is configured, tunnels stay within it, including approved asset
+hosts. Final author, marketplace and product identity checks are separate from
+per-hop host confinement. Generic public browsing is not confined to one website.
 
-Use TLS before sending tokens over a network, and configure request-rate and
-concurrency limits at the gateway. The application does not provide multi-tenant
-accounts, billing, token rotation, OAuth enrollment or an audit database. A token
-holder can use the available retrieval tools within their per-request limits.
+Wire-byte caps do not bound decompressed DOM/JavaScript memory. Routing, browser
+settings and Chromium's sandbox do not provide OS-level egress, memory or PID
+isolation and cannot guarantee immunity to browser exploits. Use externally enforced
+network and resource isolation before admitting hostile content or untrusted tenants.
+Do not disable the sandbox to make a failing runtime appear functional.
 
-Search may reach an internal SearXNG service only when the operator explicitly
-lists its exact origin. Never include metadata endpoints or unrelated private
-services in this list. There is no analogous override for public page retrieval.
+The worker tracks detached descendants by PID/creation identity with a Linux child
+subreaper and a bounded shutdown fallback. Results expose `worker_cleanup`; unknown
+or failed verification must not be read as confirmed termination. This lifecycle
+check is not a claim of general OS resource isolation.
 
-URLs and extracted content may be sensitive. The application does not persist
-content by default, but callers and infrastructure may log it. Keep secrets out
-of URLs, examples, telemetry, bug reports and public fixtures.
+## API and filesystem boundaries
 
-Do not publish another user's private data or full review collections as test
-fixtures. Review-reuse rights and API terms are separate from technical access.
-Stop on login/CAPTCHA blocks; no challenge-solving or stealth path is supplied.
+HTTP requires a dedicated bearer token of at least 32 bytes, including localhost,
+and applies Host/Origin validation. Use TLS before transmitting the token over a
+network; configure explicit allowed hosts/origins and gateway rate/concurrency
+limits. No wildcard-origin deployment is required or recommended. Stdio inherits
+the local process trust boundary.
+
+MCP arguments do not accept arbitrary filesystem paths, executable paths, scripts,
+request headers, login credentials or private-network bypass settings. Local
+inventory import/export/enrichment are explicitly invoked CLI/trusted-Python
+operations. Checkpoints retain source observations, conflicts and timestamps;
+attempt journals retain sanitized diagnostic metadata. They are not encrypted by
+the application. Protect these files with the operator's filesystem controls.
+
+Checkpoint locks, revision guards and atomic writes prevent ordinary concurrent
+updates from silently overwriting each other. They do not authorize untrusted
+users to select arbitrary output paths. No stale lock is automatically removed.
+Export manifests permit detection of interrupted multi-file output; CSV formula
+prefixes are escaped while JSON preserves original values.
+
+## Operator responsibilities
+
+Run under a dedicated unprivileged account or appropriately isolated container.
+The base image supplies HTTP retrieval and does not install Chromium. Configure
+runtime prerequisites normally and keep dependencies/browser builds maintained.
+
+Requests disclose the requesting server's public IP and the requested URL/query
+to the destination. URLs and extracted content can be sensitive. Retrieval does
+not automatically persist page content, but explicitly requested inventories,
+callers and infrastructure can retain it. Keep secrets and personal data out of
+URLs, public examples, diagnostics and source fixtures.
+
+There is no hosted billing, token rotation, recurring scheduler or private KDP
+connection in this release. Technical access does not establish reuse rights for
+descriptions, covers or reviews. Login/CAPTCHA denials are stop conditions; no
+challenge solving or stealth access path is supplied.
 
 ## Reporting
 
-For a suspected vulnerability, use GitHub's private vulnerability reporting if
-enabled. Do not put exploit details, credentials or private data in a public issue.
-Until a private reporting channel is available, open a minimal issue requesting
-a private contact without disclosing the vulnerability itself.
+Use GitHub private vulnerability reporting when available. Otherwise request a
+private contact in a minimal issue without publishing exploit details, credentials
+or private records. See [browser operation](docs/BROWSER_AND_CATALOGUE.md) for
+runtime controls and [inventory operation](docs/INVENTORY.md) for persistence.

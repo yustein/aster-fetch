@@ -263,6 +263,12 @@ def _first_text(soup: BeautifulSoup, selectors: list[str], limit: int = 20_000) 
     return None
 
 
+def _detail_key(value: str) -> str:
+    # Turkish display labels can contain dotted/dotless I in either case. This
+    # normalization is for comparing labels only; observed values stay intact.
+    return value.casefold().replace("\u0307", "").replace("ı", "i")
+
+
 def _detail_fields(soup: BeautifulSoup) -> dict[str, str]:
     result: dict[str, str] = {}
     for row in soup.select(
@@ -281,15 +287,28 @@ def _detail_fields(soup: BeautifulSoup) -> dict[str, str]:
             label_text = _text(label) or ""
             value = raw[len(label_text):].strip(" :\u200e\u200f")
         if key and value:
-            result[key.casefold()] = value
+            result[_detail_key(key)] = value
+    for row in soup.select('[id^="rpi-attribute-"].rpi-attribute-content')[:30]:
+        key = _first_text(row, [".rpi-attribute-label"], 300)
+        value = _first_text(row, [".rpi-attribute-value"])
+        if key and value:
+            result.setdefault(_detail_key(key.strip(" :\u200e\u200f")), value)
     return result
 
 
+def _detail_value(details: dict[str, str], *labels: str) -> tuple[str | None, str | None]:
+    for label in labels:
+        key = _detail_key(label)
+        if key in details:
+            return details[key], "html.details." + key
+    return None, None
+
+
 def _format(value: Any) -> str | None:
-    raw = (_text(value, 200) or "").casefold().rsplit("/", 1)[-1]
+    raw = _detail_key(_text(value, 200) or "").rsplit("/", 1)[-1]
     for pattern, name in (
         (r"kindle|ebook|e-book", "Kindle"),
-        (r"paperback|softcover|karton kapak", "Paperback"),
+        (r"paperback|softcover|karton kapak|\bciltsiz(?: kapak)?\b", "Paperback"),
         (r"hardcover|hardback|ciltli", "Hardcover"),
         (r"audiobook|audio book|audible", "Audiobook"),
     ):
@@ -425,14 +444,26 @@ def extract_book_metadata(html: str, url: str) -> dict[str, Any]:
     description = _text(book.get("description")) or _first_text(
         soup, ["#bookDescription_feature_div .a-expander-content", "#bookDescription_feature_div", "#productDescription"]
     )
-    format_value = _format(book.get("bookFormat")) or _format(details.get("format"))
+    format_value = _format(book.get("bookFormat"))
+    format_origin = "json_ld.bookFormat" if format_value else None
     if not format_value:
-        format_value = _format(_first_text(soup, ["#tmmSwatches .selected .a-button-text", ".swatchElement.selected .a-button-text"], 300))
+        format_value = _format(details.get("format"))
+        format_origin = "html.details.format" if format_value else None
+    if not format_value:
+        format_value = _format(_first_text(soup, [
+            "#tmmSwatches .selected .slot-title",
+            '#tmmSwatches [aria-checked="true"] .slot-title',
+            "#tmmSwatches .selected .a-button-text", ".swatchElement.selected .a-button-text",
+        ], 300))
+        format_origin = "html.selected_format" if format_value else None
     if not format_value:
         for key in details:
             if (detected := _format(key)):
                 format_value = detected
+                format_origin = "html.details." + key
                 break
+    if format_origin:
+        provenance["fields"]["edition.format"] = format_origin
     isbn_10 = None
     isbn_13 = None
     observed_isbns: list[tuple[str, str]] = []
@@ -464,11 +495,35 @@ def extract_book_metadata(html: str, url: str) -> dict[str, Any]:
         warnings.append("Observed ISBN-10 and ISBN-13 identify different editions.")
 
     pages = _count(book.get("numberOfPages"))
+    pages_origin = "json_ld.numberOfPages" if pages is not None else None
     if pages is None:
-        for key in ("print length", "paperback", "hardcover", "page count"):
-            if key in details:
-                pages = _count(details[key])
+        for label in ("print length", "page count", "baskı uzunluğu", "sayfa sayısı",
+                      "paperback", "hardcover", "ciltsiz", "karton kapak", "ciltli kapak"):
+            binding = _format(label)
+            if binding and format_value and binding != format_value:
+                continue
+            value, origin = _detail_value(details, label)
+            pages = _count(value)
+            if pages is not None:
+                pages_origin = origin
                 break
+    if pages_origin:
+        provenance["fields"]["edition.page_count"] = pages_origin
+    publisher = next(iter(_names(book.get("publisher"))), None)
+    publisher_origin = "json_ld.publisher" if publisher else None
+    if not publisher:
+        publisher, publisher_origin = _detail_value(details, "publisher", "yayıncı")
+    publication_date = _text(book.get("datePublished"), 200)
+    publication_origin = "json_ld.datePublished" if publication_date else None
+    if not publication_date:
+        publication_date, publication_origin = _detail_value(details, "publication date", "yayınlanma tarihi", "yayın tarihi")
+    language = _text(book.get("inLanguage"), 100)
+    language_origin = "json_ld.inLanguage" if language else None
+    if not language:
+        language, language_origin = _detail_value(details, "language", "dil")
+    for field, origin in (("edition.publisher", publisher_origin), ("edition.publication_date", publication_origin), ("work.language", language_origin)):
+        if origin:
+            provenance["fields"][field] = origin
     aggregate = book.get("aggregateRating", {})
     aggregate = aggregate if isinstance(aggregate, dict) else {}
     compatible_scale = _five_star_scale(aggregate)
@@ -500,18 +555,21 @@ def extract_book_metadata(html: str, url: str) -> dict[str, Any]:
     if isinstance(offers, list):
         offers = offers[0] if offers else {}
     offers = offers if isinstance(offers, dict) else {}
-    raw_availability = _text(offers.get("availability"), 500) or _first_text(soup, ["#availability"], 500)
+    structured_availability = _text(offers.get("availability"), 500)
+    raw_availability = structured_availability or _first_text(soup, ["#availability"], 500)
     availability = "unknown"
     if raw_availability:
-        raw = raw_availability.casefold()
-        if "outofstock" in raw or "out of stock" in raw or "currently unavailable" in raw:
+        raw = _detail_key(raw_availability)
+        if "outofstock" in raw or "out of stock" in raw or "currently unavailable" in raw or re.search(r"\bstokta\s+yok\b|\bmevcut\s+değil\b", raw):
             availability = "out_of_stock"
-        elif "preorder" in raw or "pre-order" in raw:
+        elif "preorder" in raw or "pre-order" in raw or re.match(r"^ön\s+sipariş(?:\s|[.!]|$)", raw):
             availability = "preorder"
-        elif "instock" in raw or "in stock" in raw:
+        elif "instock" in raw or "in stock" in raw or re.match(r"^stokta\s+var(?:[.!](?:\s|$)|$)", raw):
             availability = "in_stock"
     if identity_conflict:
         availability = "unknown"
+    if availability != "unknown":
+        provenance["fields"]["listing.availability"] = "json_ld.offers.availability" if structured_availability else "html.availability"
     result = {
         "status": "ok" if asin and title and not identity_conflict else "partial",
         "source_url": source_url,
@@ -522,12 +580,12 @@ def extract_book_metadata(html: str, url: str) -> dict[str, Any]:
             "work_id": None, "title": title,
             "subtitle": _text(book.get("alternativeHeadline"), 2000),
             "authors": authors, "description": description,
-            "language": _text(book.get("inLanguage"), 100) or details.get("language"),
+            "language": language,
         },
         "edition": {
             "asin": asin, "isbn_10": isbn_10, "isbn_13": isbn_13, "format": format_value,
-            "publisher": next(iter(_names(book.get("publisher"))), None) or details.get("publisher"),
-            "publication_date": _text(book.get("datePublished"), 200) or details.get("publication date"),
+            "publisher": publisher,
+            "publication_date": publication_date,
             "page_count": pages,
             "cover_url": _safe_public_url(book.get("image"), source_url),
         },

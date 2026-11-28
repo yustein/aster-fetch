@@ -1,97 +1,73 @@
 # Development status
 
-Checkpoint: 28 November 2026, approximately 11:48 Istanbul time (UTC+3).
-Release line: **0.2.0 development**. Verified implementation commit:
-`457d4a37da94ab235d2f0e7de05b8e0a2aeb0563`.
+Implementation checkpoint: **28 November 2026, 0.3.0 development line**.
+This document describes the checked-in feature scope. It is not a claim that every
+feature has passed a live retailer test or that all planned product goals are complete.
 
 ## Implemented
 
-Twelve MCP tools expose provider search, native HTTP and optional browser reads,
-batches, supplied-HTML extraction, Amazon metadata, bounded author traversal,
-reference-ASIN coverage, ISBN validation and explicit ranking. Stdio and
-bearer-authenticated stateless HTTP are supported. The CLI includes `render` and
-`catalogue` operations.
+The server exposes fourteen MCP tools. They cover configured SearXNG/Brave search,
+native HTTP retrieval, optional dynamic rendering, batches, supplied-HTML extraction,
+Amazon metadata, observed author discovery/traversal, ISBN validation, explicit
+ranking, pure inventory reconciliation and pure bookstore recommendations.
+Stdio and bearer-authenticated stateless Streamable HTTP are supported.
 
-The Linux browser worker executes JavaScript in a fresh sandboxed Chromium,
-retains cumulative scroll observations, and supplies HTTP through the validated
-reader. Resource limits, unsupported requests and incomplete content are explicit.
-Detached browser processes are tracked and terminated on completion/cancellation.
-The worker is opt-in and experimental for operator-controlled single-user use;
-it does not supply OS network or memory isolation.
+The optional Linux browser worker uses sandboxed Chromium in a fresh process and
+context. An operator selects the default HTTP bridge or native HTTPS through a
+bounded DNS-pinned CONNECT proxy. The native author adapter follows observed All
+Books navigation, expands a fixed catalogue control, preserves cumulative cards
+and parses a whitelisted subset of public embedded catalogue state. It supports
+one narrowly validated read-only author-grid POST and stops that expansion on an
+explicit denial. It does not solve challenges or import authenticated sessions.
 
-Catalogue traversal keeps observed candidates separate from author attribution,
-follows observed format links only after a matching public byline, and compares
-with a supplied baseline without claiming an exhaustive bibliography.
+Local inventory import, atomic checkpoints, JSON/CSV exports and resumable metadata
+enrichment are implemented. Records keep marketplace/ASIN identity, explicit work
+relationships, field provenance, conflicts and distinct author-evidence levels.
+A failed refresh cannot silently delete an older book. Filesystem operations are
+CLI-only; the MCP reconciler operates on supplied data.
 
-GitHub Actions is not used. The workflow was removed and contributor instructions
-require direct verification with `scripts/verify.py` on development/operator machines.
+Bookstore recommendations use supplied evidence, country and format preferences,
+with stale/unknown/unavailable options labelled. They do not geolocate, crawl missing
+stores, establish cross-marketplace equivalence or force a visitor redirect.
 
-## Verification completed
+## Verification scope
 
-- 220 tests pass on Python 3.11 and Python 3.12 with locked dependencies,
-  and on a self-hosted Linux workstation running Python 3.14.4.
-- Ruff passes; source distribution and wheel build successfully.
-- A subprocess MCP client initializes, lists all twelve tools and invokes the
-  core tools and disabled-browser/invalid-catalogue paths.
-- New regression cases cover bounded traversal, attribution, format variants,
-  reference coverage, virtualized links, blocked-page exhaustion, parser limits,
-  redirect identity mismatches and browser network boundaries.
-- Real subprocess lifecycle tests cover detached descendants on normal exit,
-  timeout, cancellation, malformed output and output overflow. No default test
-  launches Chromium or accesses a live retailer.
-- Final fixes preserve cleanup verification in failure responses and reuse a
-  bare-origin prefetch when Chromium normalizes it to a trailing slash.
+`python scripts/verify.py` runs Ruff, the offline test suite and package builds.
+Verification runs directly on development/operator machines; no GitHub Actions
+workflow is used. Build dependency installation may contact the configured package
+registry when dependencies are not cached.
 
-## Real-browser verification
+The tests cover request/DNS/redirect boundaries, budgets, malformed metadata,
+identity and author mismatches, unknown values, rating scope, partial catalogue
+reporting, cumulative cards, embedded-state sanitization, inventory revision guards,
+resume/cancellation behavior, safe export, and recommendation evidence/freshness.
+An actual subprocess MCP client initializes, lists all fourteen tools and invokes
+representative success and invalid-input paths, including the two pure-data tools.
 
-On Linux with Python 3.14.4, Playwright 1.65.2, psutil 7.2.2 and system Chrome
-153.0.8010.52, with Chromium's sandbox enabled:
+Real subprocess tests verify cleanup of tracked detached descendants on success,
+timeout, cancellation, invalid output and output overflow. They do not require a
+live retailer. `scripts/browser_smoke.py` is a separate optional runtime check;
+fixture tests do not imply that Chromium is installed or that a live site is accessible.
 
-- The optional `scripts/browser_smoke.py` passed real JavaScript hydration,
-  scroll-added links, redirect-origin preservation, network-constructor guards,
-  blocked POST/private-address/redirect/WebSocket paths and descendant cleanup.
-  Its page content is entirely synthetic; it is not evidence of retailer coverage.
-- The public wrapper retrieved and rendered `https://example.com`, returning
-  905 text/Markdown characters and verified cleanup of tracked live descendants.
-  The extra text compared with the earlier native-only read was multilingual
-  rendered content, not serialized HTML being mistaken for readable text.
-- Cancellation after a running Chromium process was observed left no tracked live
-  descendants. A real five-second rendering deadline returned `browser_timeout`
-  with `worker_cleanup.verified=true` on the final implementation.
+Current test totals belong in the release verification output, not a permanently
+frozen count here. Re-run the local verification command for the exact checkout.
+No live personal catalogue, private archive extract or internal host inventory is
+included in this repository's evidence fixtures.
 
-These checks verify the implementation's process cleanup; they do not establish
-operating-system egress, memory or PID isolation for hostile workloads.
+## Remaining gaps
 
-## Live source observations
+Independently verified complete author/edition coverage is still unproven. Site
+layouts, availability and access responses can change. Product metadata, review
+counts and format availability may remain unknown even when a catalogue card is
+visible. Displayed counts and supplied baselines do not settle those questions.
 
-| Source and method | Observed result |
-| --- | --- |
-| Amazon Turkey book listing, ASIN `B0FRC3QFXT`, native HTTP | HTTP 200 after one redirect. Parsed title, author, description, ASIN, ISBN-13 `9798349543449`, cover and canonical link. Ratings, price and purchasing eligibility remained unknown. Observed around 11:45 Istanbul time. |
-| Requested Amazon US author storefront `B07FB92Z7T`, browser-mode catalogue call | The initial HTTP request returned 503. No author pages or products were accepted; coverage stayed unknown and pagination was not falsely declared exhausted. No retry or bypass was attempted. |
-| `https://thecode.wiki/books/`, browser mode | Reached its 35-second deadline. No rendered catalogue success was claimed. |
+Automatic cross-marketplace matching/checking, geolocation and a deployed website
+selector are not implemented. Neither are full review collection/sentiment,
+private KDP integration, hosted trend queries, recurring monitoring, signed webhooks,
+commercial skill packages or Agensi publication. There is no paid provider or
+production website change enabled by installing the package.
 
-The Amazon Turkey listing is a general access/parser test for a different author,
-not part of the requested Tony Yustein catalogue. Its observed page is
-[available here](https://www.amazon.com.tr/Cyber-Inference-Unraveling-Mysteries-Consciousness/dp/B0FRC3QFXT).
-Those source checks ran at the preceding implementation commit `f0d9a5e`;
-the final corrections affect browser prefetch identity and cleanup diagnostics.
-
-The earlier 0.1 native HTTP baseline successfully read `https://example.com` and
-`https://thecode.wiki/books/` on a Linux self-hosted workstation running Python
-3.14.4. Native retrieval and browser rendering are separate paths; success in one
-does not imply success in the other. Site responses can change between runs.
-
-## Remaining work
-
-Current rendering does not click arbitrary expandable controls or support POST
-APIs, service workers or authenticated sessions. A remaining Load More button is
-reported as an unresolved gap. Reliable complete Amazon author coverage remains
-unverified until reconciled against an independent catalogue baseline.
-
-Search adapters require an operator-configured SearXNG or Brave provider for live
-search. Cross-marketplace edition matching and availability, persistent history,
-monitoring, WordPress integration and commercial skill packages remain later work.
-The base container recipe has no Chromium runtime and has not been built/run here.
-
-No paid provider, production website update, private KDP connection, recurring
-monitor or commercial skill listing is enabled by installing this release.
+The browser remains experimental for operator-controlled single-user deployment;
+external OS egress/resource isolation is required for hostile or multi-tenant
+workloads. The base container recipe does not install Chromium. Search requires
+an operator-configured provider. See [ROADMAP.md](ROADMAP.md) for acceptance gates.

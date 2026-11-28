@@ -61,7 +61,24 @@ SNAPSHOT_SCRIPT = r"""(limits) => {
     if (s.length > left) { out.push(s.slice(0,left)); size += left; truncated = true; return false; }
     out.push(s); size += s.length; return true;
   };
-  const stack = [{node: root, close: false, depth: 0}];
+  // Product extraction avoids spending the DOM budget on giant global menus.
+  // Selectors are fixed here, never accepted from a caller or source page.
+  let roots = [root];
+  if (limits.book_fields) {
+    const selected = Array.from(document.querySelectorAll(
+      '#productTitle,#ebooksProductTitle,#bylineInfo,#bookDescription_feature_div,'+
+      '#productDescription,#productDescription_feature_div,#detailBullets_feature_div,'+
+      '#detailBulletsWrapper_feature_div,#productDetails_detailBullets_sections1,'+
+      '#productDetails_techSpec_section_1,[id^="rpi-attribute-"],#tmmSwatches,'+
+      '#averageCustomerReviews,#acrPopover,#acrCustomerReviewText,#reviewsMedley,'+
+      '#cm_cr-review_list,#histogramTable,#histogramTable_feature_div,'+
+      '#imgBlkFront,#ebooksImgBlkFront,#landingImage,#availability,'+
+      '#corePriceDisplay_desktop_feature_div,#corePrice_feature_div,#ASIN,'+
+      'script[type="application/ld+json"]'
+    )).slice(0,200);
+    if (selected.length) roots = selected.filter(node => !selected.some(other => other !== node && other.contains(node)));
+  }
+  const stack = roots.slice().reverse().map(node => ({node, close:false, depth:0}));
   while (stack.length && !truncated) {
     const item = stack.pop(), node = item.node;
     if (item.close) { emit('</'+node.tagName.toLowerCase()+'>'); continue; }
@@ -330,11 +347,11 @@ async def _reject_proxy(_reader, writer):
     await writer.wait_closed()
 
 
-def _collect_snapshot(state: RenderState, snapshot: dict) -> None:
+def _collect_snapshot(state: RenderState, snapshot: dict, *, max_links: int = BROWSER_LIMITS["max_observed_links"]) -> None:
     if snapshot.get("truncated"):
         state.limits_hit.add("dom_budget")
     for link in snapshot.get("links", []):
-        if len(state.observed_links) >= BROWSER_LIMITS["max_observed_links"]:
+        if len(state.observed_links) >= max_links:
             state.limits_hit.add("link_budget")
             break
         try:
@@ -348,6 +365,9 @@ def _collect_snapshot(state: RenderState, snapshot: dict) -> None:
 
 async def render_in_worker(payload: dict, *, fetcher=request_bytes) -> dict:
     """Private injectable seam for controlled offline fixtures, never an MCP input."""
+    if payload.get("transport") == "native":
+        from .browser_native import render_native_in_worker
+        return await render_native_in_worker(payload)
     result = _browser_envelope(payload["url"])
     state = RenderState()
     allowed_hosts = (
@@ -492,7 +512,8 @@ async def render_in_worker(payload: dict, *, fetcher=request_bytes) -> dict:
                         "traversal": state.evidence(),
                     }
                 await page.wait_for_timeout(payload["wait_ms"])
-                snapshot = await page.evaluate(SNAPSHOT_SCRIPT, BROWSER_LIMITS)
+                snapshot_limits = {**BROWSER_LIMITS, "book_fields": payload.get("content_profile") == "amazon_product"}
+                snapshot = await page.evaluate(SNAPSHOT_SCRIPT, snapshot_limits)
                 _collect_snapshot(state, snapshot)
                 stable_count = 0
                 for _ in range(payload["max_scrolls"]):
@@ -505,7 +526,7 @@ async def render_in_worker(payload: dict, *, fetcher=request_bytes) -> dict:
                         "() => window.scrollTo(0, Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0))"
                     )
                     await page.wait_for_timeout(payload["wait_ms"])
-                    snapshot = await page.evaluate(SNAPSHOT_SCRIPT, BROWSER_LIMITS)
+                    snapshot = await page.evaluate(SNAPSHOT_SCRIPT, snapshot_limits)
                     _collect_snapshot(state, snapshot)
                     if (
                         snapshot["height"] == previous_height
@@ -556,6 +577,7 @@ async def render_in_worker(payload: dict, *, fetcher=request_bytes) -> dict:
                     final_url=final_url,
                     http_status=state.main_http_status,
                     content_type="text/html",
+                    content_scope=payload.get("content_profile", "document"),
                     raw_content_hash=hashlib.sha256(html.encode()).hexdigest(),
                     downloaded_bytes=state.bytes_received,
                     completeness="partial"

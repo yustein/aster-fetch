@@ -122,7 +122,7 @@ async def test_browser_book_metadata_preserves_partial_retrieval_and_market_scop
 async def test_browser_and_catalogue_mcp_limits_reject_before_execution():
     mcp = server.create_server()
     for name, arguments in (
-        ("render_page", {"url": "https://example.com", "max_scrolls": 11}),
+        ("render_page", {"url": "https://example.com", "max_scrolls": 101}),
         ("crawl_author_catalogue", {"url": "https://www.amazon.com/stores/-/author/B012345678",
                                      "max_pages": 21}),
         ("crawl_author_catalogue", {"url": "https://www.amazon.com/stores/-/author/B012345678",

@@ -77,6 +77,9 @@ def create_server(host: str = "127.0.0.1", port: int = 8787) -> FastMCP:
             "books": [
                 "visible_metadata", "loaded_catalogue_links", "bounded_catalogue_traversal",
                 "reference_coverage", "isbn_validation", "ranking",
+                "author_grid_expansion", "public_embedded_author_state",
+                "evidence_reconciliation", "durable_cli_inventory", "resumable_cli_enrichment",
+                "evidence_based_store_suggestions",
             ],
             "browser": browser_status,
             "dynamic_browser_rendering": bool(
@@ -112,15 +115,47 @@ def create_server(host: str = "127.0.0.1", port: int = 8787) -> FastMCP:
         url: Url,
         output_format: Literal["markdown", "text"] = "markdown",
         max_chars: Chars = 20_000,
-        max_scrolls: Annotated[int, Field(ge=0, le=10)] = 4,
-        wait_ms: Annotated[int, Field(ge=100, le=2000)] = 500,
-        timeout_seconds: Annotated[int, Field(ge=5, le=60)] = 35,
+        max_scrolls: Annotated[int, Field(ge=0, le=100)] = 4,
+        wait_ms: Annotated[int, Field(ge=100, le=8000)] = 500,
+        timeout_seconds: Annotated[int, Field(ge=5, le=300)] = 35,
+        interaction_profile: Literal["none", "amazon_author"] = "none",
+        max_actions: Annotated[int, Field(ge=1, le=40)] = 40,
     ) -> dict[str, Any]:
         """Render public JavaScript content in an explicitly enabled browser worker; report limits."""
         return await browser.render_page(
             url, output_format, max_chars, max_scrolls=max_scrolls,
             wait_ms=wait_ms, timeout_seconds=timeout_seconds,
+            interaction_profile=interaction_profile, max_actions=max_actions,
         )
+
+    @mcp.tool(annotations=LOCAL_ONLY)
+    def reconcile_book_records(
+        records: Annotated[list[dict[str, Any]], Field(min_length=1, max_length=500)],
+        baseline: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Reconcile supplied observations by ASIN and explicit work relations; never fetch or invent identifiers."""
+        from .inventory import reconcile_inventory
+
+        try:
+            result = reconcile_inventory(records, baseline=baseline)
+            return {key: result[key] for key in ("schema_version", "revision", "counts", "listings", "works", "coverage", "reconciliation")}
+        except ValueError as exc:
+            return {"status": "error", "error_code": "invalid_inventory_records", "error": str(exc)}
+
+    @mcp.tool(annotations=LOCAL_ONLY)
+    def recommend_bookstores(
+        listings: Annotated[list[dict[str, Any]], Field(max_length=500)],
+        country_code: Annotated[str, Field(min_length=2, max_length=2)] | None = None,
+        preferred_format: Annotated[str, Field(max_length=40)] | None = None,
+        max_age_hours: Annotated[float, Field(gt=0, le=8760)] = 24,
+    ) -> dict[str, Any]:
+        """Suggest stores from supplied verified listing evidence; preserve format choices and stale/unknown labels."""
+        from .marketplaces import recommend_bookstores as recommend
+
+        try:
+            return recommend(listings, country_code=country_code, preferred_format=preferred_format, max_age_hours=max_age_hours)
+        except ValueError as exc:
+            return {"status": "error", "error_code": "invalid_store_evidence", "error": str(exc)}
 
     @mcp.tool(annotations=READ_ONLY)
     async def fetch_batch(
@@ -168,7 +203,8 @@ def create_server(host: str = "127.0.0.1", port: int = 8787) -> FastMCP:
         fetcher = browser.render_document if mode == "browser" else retrieval.fetch_document
         market = discovery["marketplace"]
         document = await fetcher(
-            url, allowed_hosts=frozenset({market, f"www.{market}", parse_http_url(url).host})
+            url, allowed_hosts=frozenset({market, f"www.{market}", parse_http_url(url).host}),
+            **({"content_profile": "amazon_product"} if mode == "browser" else {}),
         )
         if document["status"] != "ok":
             return document
@@ -234,13 +270,13 @@ def create_server(host: str = "127.0.0.1", port: int = 8787) -> FastMCP:
         url: Url,
         mode: Literal["http", "browser"] = "http",
         max_pages: Annotated[int, Field(ge=1, le=20)] = 5,
-        max_books: Annotated[int, Field(ge=1, le=200)] = 100,
+        max_books: Annotated[int, Field(ge=1, le=1000)] = 100,
         include_metadata: bool = False,
         max_scrolls: Annotated[int, Field(ge=0, le=10)] = 4,
         timeout_seconds: Annotated[int, Field(ge=5, le=300)] = 120,
         expected_asins: Annotated[
             list[Annotated[str, Field(pattern=r"^[A-Za-z0-9]{10}$")]],
-            Field(min_length=1, max_length=200)
+            Field(min_length=1, max_length=1000)
         ] | None = None,
     ) -> dict[str, Any]:
         """Traverse observed same-author pages with budgets, attribution evidence and reference coverage."""

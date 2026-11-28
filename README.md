@@ -1,7 +1,8 @@
 # Aster Search MCP
 
 Self-hosted web search and AI-readable content extraction, with Amazon book and
-author intelligence. **Version 0.2.0 adds experimental dynamic rendering and bounded catalogue traversal.**
+author intelligence. **Version 0.3.0 is a development release with experimental
+dynamic rendering, bounded author expansion, durable inventory and store suggestions.**
 
 Aster Search brings general web retrieval and specialist workflows into one MCP
 server. The public core is MIT-licensed and runs without an Aster-hosted account.
@@ -15,6 +16,9 @@ own SearXNG instance or Brave Search API credentials.
 - Batch retrieval of up to ten URLs with three concurrent requests.
 - Optional Chromium rendering in a fresh worker process, with bounded scrolling,
   request controls and explicit partial-result reporting. Disabled by default.
+- Two operator-selected browser transports: a validated HTTP bridge, and native
+  Chromium HTTPS through a DNS-pinned CONNECT proxy. The native author profile
+  follows the observed All Books link and expands the fixed catalogue control.
 - Search-provider adapters for SearXNG and Brave, with domain filtering and
   deduplication. Search results explicitly remain unverified indexed snippets.
 - Amazon product metadata parsing: observed titles, descriptions, authors,
@@ -25,14 +29,23 @@ own SearXNG instance or Brave Search API credentials.
 - Bounded traversal of observed same-author pagination, optional listing metadata
   and format-link discovery, and comparison with an operator-supplied ASIN baseline.
   Discovered candidates and confirmed author matches remain separate.
+- Capture of structured author cards and whitelisted public embedded state, with
+  separate provenance for rendered links, published links and embedded identifiers.
+- Durable local inventory: immutable observations, explicit work relationships,
+  field provenance, conflicts, atomic checkpoints, JSON/CSV export and resumable
+  metadata enrichment. These filesystem operations are CLI-only.
+- Pure bookstore suggestions from supplied listing evidence, country and format
+  preferences, with visible stale/unknown choices and no automatic redirect.
 - ISBN-10/13 checksum validation and transparent comparisons by rating count,
   written review count, highest displayed rating or comparable sales rank.
 - MCP over stdio or authenticated stateless Streamable HTTP, plus a small CLI.
 
-**Not implemented yet:** verified exhaustive author coverage, complete work/edition
-reconciliation, global availability verification, historical
-storage, monitoring, private KDP reports, WordPress integration and commercial
-skill packages. See the [roadmap](docs/ROADMAP.md).
+**Not implemented yet:** independently verified exhaustive author coverage,
+automatic cross-marketplace edition matching or global availability checks,
+geolocation, a website store-selector widget, complete review retrieval or sentiment
+analysis, scheduled monitoring, private KDP reports and commercial skill packages.
+Local observation history is implemented; a hosted history/trend service is not.
+See the [roadmap](docs/ROADMAP.md).
 
 The server does not guarantee access to every website. It returns explicit block
 and failure states and does not solve CAPTCHAs or bypass login/paywall controls.
@@ -102,8 +115,8 @@ network access through `fetch_page`.
 
 ### Dynamic rendering and author traversal
 
-The browser is an optional dependency. Install it only where a sandboxed Chromium
-runtime is available, then explicitly enable the worker for the intended process:
+The browser is an optional Linux-only component. Install it where a sandboxed
+Chromium runtime is available, then explicitly enable the intended process:
 
 ```bash
 uv sync --frozen --extra browser
@@ -117,12 +130,32 @@ operator-only `ASTER_SEARCH_BROWSER_EXECUTABLE` environment variable. Its absolu
 executable path is never an MCP argument. The worker retains the Chromium sandbox;
 an unavailable runtime or unsupported sandbox returns a structured error.
 
-To inspect the author catalogue used for this project's first use case:
+The default `bridge` transport fetches content through the validated Python HTTP
+reader. Native transport uses Chromium's normal HTTPS stack and fresh ephemeral
+cookies through the bounded public-destination proxy. Choose it explicitly for
+the Amazon author interaction profile; no tool argument can change transport.
+
+```bash
+export ASTER_SEARCH_BROWSER_TRANSPORT=native
+# Set AUTHOR_URL to the actual public author storefront URL you want to read.
+uv run --frozen aster-search render "$AUTHOR_URL" \
+  --profile amazon_author --wait-ms 5000 --timeout 240 \
+  --max-actions 40 --max-chars 100000 > author-result.json
+```
+
+The profile preserves cumulative product cards even if earlier cards disappear
+from the final DOM. It selects only an observed same-author All Books link and a
+unique, exact catalogue Show more/Load more control. It may issue the page's fixed
+public catalogue-read POST; arbitrary POSTs remain blocked. Explicit denials stop
+further catalogue reads. The result also captures a safe subset of the page's
+public embedded catalogue state, without raw session data.
+
+For bounded catalogue traversal and optional per-listing metadata:
 
 ```bash
 uv run --frozen aster-search catalogue \
-  https://www.amazon.com/stores/-/author/B07FB92Z7T \
-  --mode browser --max-pages 5 --max-books 100 --metadata
+  "$AUTHOR_URL" --mode browser --max-pages 5 --max-books 100 \
+  --timeout 240 --metadata
 ```
 
 Use repeated `--expected-asin` arguments to compare against a known reference list.
@@ -130,11 +163,40 @@ The report distinguishes observed candidates, author attribution, page failures,
 remaining pagination and reference coverage. Even 100% coverage of that reference
 does not establish that every published book or edition has been found.
 
-Browser reads use bounded GET requests and do not import login cookies or execute
-arbitrary user-provided scripts. Sites requiring unsupported requests, interactive
-controls, sign-in or CAPTCHA can remain partial or blocked. There is no automatic
-retry through another access route after a denial. See
+Browser reads do not import login cookies or execute caller-provided scripts.
+Unsupported controls, requests, sign-in or CAPTCHA can leave a result partial or
+blocked. There is no automatic transport switch after a denial. Wire-byte limits
+are not a bound on decompressed renderer memory: this experimental component is
+for operator-controlled single-user deployment, with external resource controls
+required for hostile workloads. See
 [browser and catalogue operation](docs/BROWSER_AND_CATALOGUE.md).
+
+### Save, resume and export a catalogue
+
+Keep generated data outside the source checkout. Import a saved author result or
+your own JSON observation array into a trusted local checkpoint:
+
+```bash
+uv run --frozen aster-search inventory import /absolute/data/catalogue.json \
+  --input author-result.json --kind author-result
+uv run --frozen aster-search enrich /absolute/data/catalogue.json \
+  --mode browser --max-items 10 --timeout 180
+uv run --frozen aster-search inventory export /absolute/data/catalogue.json \
+  --export-directory /absolute/data/export
+```
+
+Pass `--author-id` to enrichment when product bylines must be checked against a
+known author identifier. Each accepted metadata observation is committed before
+continuing. The attempt journal makes subsequent runs resume without repeating
+successful, failed, denied or interrupted listings; `--refresh` explicitly makes
+prior attempts eligible again. An access denial or HTTP 429 stops the batch.
+
+Checkpoints retain prior evidence when a later field is missing or a page fails.
+Ratings and visible review sets remain whole observations, never summed across
+editions. Exports include the inventory JSON, listing/work/observation CSV files
+and a manifest of file hashes. A supplied baseline measures reference coverage;
+it cannot certify an entire bibliography. See the
+[inventory workflow and schemas](docs/INVENTORY.md).
 
 ### HTTP transport
 
@@ -178,6 +240,9 @@ enable the experimental browser worker.
 
 ## MCP tools
 
+The server exposes fourteen tools. Inventory files and enrichment jobs are local
+CLI operations; no MCP tool accepts an arbitrary filesystem path.
+
 | Tool | Behavior |
 | --- | --- |
 | `capabilities` | Report version and configured features without exposing secrets. |
@@ -192,6 +257,14 @@ enable the experimental browser worker.
 | `parse_book_metadata` | Parse supplied Amazon HTML; provenance is unverified. |
 | `verify_isbn` | Validate and normalize an ISBN; does not establish book identity. |
 | `rank_author_books` | Rank supplied observations by an explicit metric. |
+| `reconcile_book_records` | Reconcile up to 500 supplied observations into listing/work projections without fetching or writing files. |
+| `recommend_bookstores` | Suggest from up to 500 supplied listing observations, keeping country/format choices and freshness labels explicit. |
+
+`recommend_bookstores` accepts evidence; it does not fetch or geolocate. Callers
+must supply listings known to represent the intended book. A published href can
+remain an unverified option, while a suggestion needs fresh product-page/API
+existence evidence. Unknown stock is labelled unknown; checkout and delivery are
+never guaranteed. See [store recommendation inputs](docs/INVENTORY.md#store-recommendation-inputs).
 
 ## Answering “Which is the most popular book?”
 
@@ -236,12 +309,14 @@ rank comparability and the actual MCP interface. Live site access is a separate
 check and is not implied by fixture tests.
 
 Verification runs directly on the developer's or operator's own machine.
-This project does not use GitHub Actions. The CLI uses exit code 0 for an `ok`
-result, 2 for a `partial` result and 1 for a retrieval/configuration failure;
-always inspect the returned coverage and warnings as well as the exit code.
+This project does not use GitHub Actions. JSON-producing CLI operations use exit
+code 0 for `ok`, 2 for `partial`, and 1 for other result states. Argument-parsing
+errors may also exit with code 2 and a diagnostic instead of JSON. Always inspect
+returned coverage and warnings as well as the exit code.
 
 - [Product specification](docs/PRODUCT_SPEC.md)
 - [Decisions and assumptions](docs/DECISIONS.md)
 - [Data model](docs/DATA_MODEL.md)
+- [Inventory, enrichment and store suggestions](docs/INVENTORY.md)
 - [Roadmap and acceptance gates](docs/ROADMAP.md)
 - [Development status](docs/DEVELOPMENT_STATUS.md)

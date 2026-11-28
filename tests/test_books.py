@@ -106,6 +106,102 @@ def test_localized_rating_numbers():
     assert result["ratings"]["average"] == 4.6
 
 
+def test_turkish_selected_format_and_localized_product_details_keep_edition_scope():
+    html = '''
+    <span id="productTitle">Örnek Gezi Kitabı</span><input id="ASIN" value="B0TEST0001">
+    <div id="tmmSwatches">
+      <div class="swatchElement unselected"><a class="a-button-text" href="/dp/B0TEST0002">
+        <span class="slot-title">Ciltli Kapak</span> ISBN 9780306406157
+      </a></div>
+      <div class="swatchElement selected"><a class="a-button-text" aria-checked="true">
+        <span class="slot-title">Ciltsiz</span><span>100,00 TL</span>
+      </a></div>
+    </div>
+    <div id="detailBullets_feature_div"><ul>
+      <li><span class="a-text-bold">Yayıncı ‏ : ‎</span><span>Örnek Yayınları</span></li>
+      <li><span class="a-text-bold">Yayınlanma Tarihi ‏ : ‎</span><span>4 Ocak 2026</span></li>
+      <li><span class="a-text-bold">Dil ‏ : ‎</span><span>Türkçe</span></li>
+      <li><span class="a-text-bold">ISBN-13 ‏ : ‎</span><span>979-10-90636-07-1</span></li>
+      <li><span class="a-text-bold">Boyutlar ‏ : ‎</span><span>15 x 2 x 23 cm</span></li>
+    </ul></div>
+    <div id="availability">Stokta var</div>
+    '''
+    result = extract_book_metadata(html, "https://www.amazon.com.tr/dp/B0TEST0001")
+    assert result["edition"]["format"] == "Paperback"
+    assert result["edition"]["publisher"] == "Örnek Yayınları"
+    assert result["edition"]["publication_date"] == "4 Ocak 2026"
+    assert result["work"]["language"] == "Türkçe"
+    assert result["edition"]["isbn_13"] == "9791090636071"
+    assert result["edition"]["isbn_10"] is None
+    assert result["edition"]["page_count"] is None
+    assert result["listing"]["availability"] == "in_stock"
+    assert result["listing"]["availability_evidence"] == "Stokta var"
+    assert result["listing"]["purchase_eligibility"] == "unknown"
+    assert result["provenance"]["fields"]["edition.format"] == "html.selected_format"
+    assert result["provenance"]["fields"]["edition.publisher"] == "html.details.yayinci"
+    assert result["provenance"]["fields"]["listing.availability"] == "html.availability"
+
+
+def test_turkish_rpi_detail_labels_handle_dotted_i_without_changing_values():
+    html = '''<span id="productTitle">Synthetic localized book</span>
+    <div id="tmmSwatches"><a aria-checked="true"><span class="slot-title">CİLTSİZ</span></a></div>
+    <div id="rpi-attribute-language" class="rpi-attribute-content">
+      <div class="rpi-attribute-label">DİL</div><div class="rpi-attribute-value">İngilizce</div>
+    </div>
+    <div id="rpi-attribute-book_details-publication_date" class="rpi-attribute-content">
+      <div class="rpi-attribute-label">YAYINLANMA TARİHİ</div><div class="rpi-attribute-value">2 Mayıs 2026</div>
+    </div>
+    <div id="rpi-attribute-book_details-print_length" class="rpi-attribute-content">
+      <div class="rpi-attribute-label">Baskı Uzunluğu</div><div class="rpi-attribute-value">321 sayfa</div>
+    </div>
+    <p>A recommendation elsewhere has 999 pages.</p>'''
+    result = extract_book_metadata(html, "https://www.amazon.com.tr/dp/B0TEST0001")
+    assert result["edition"]["format"] == "Paperback"
+    assert result["edition"]["publication_date"] == "2 Mayıs 2026"
+    assert result["edition"]["page_count"] == 321
+    assert result["work"]["language"] == "İngilizce"
+    assert result["edition"]["publisher"] is None
+    assert result["edition"]["isbn_13"] is None
+
+
+@pytest.mark.parametrize("stock, expected", [
+    ("Stokta var", "in_stock"),
+    ("STOKTA VAR.", "in_stock"),
+    ("Stokta yok", "out_of_stock"),
+    ("Şu anda mevcut değil.", "out_of_stock"),
+    ("Stokta yok. Benzer ürünler stokta var.", "out_of_stock"),
+    ("Ön sipariş", "preorder"),
+    ("Stok durumu bilinmiyor.", "unknown"),
+    ("Stokta var mı?", "unknown"),
+    ("Bu ürün için stokta var ifadesi gösterilmiyor.", "unknown"),
+])
+def test_turkish_stock_state_is_explicit_and_unknown_is_preserved(stock, expected):
+    html = f'<span id="productTitle">Synthetic book</span><div id="availability">{stock}</div>'
+    result = extract_book_metadata(html, "https://www.amazon.com.tr/dp/B0TEST0001")
+    assert result["listing"]["availability"] == expected
+    assert result["listing"]["availability_evidence"] == stock
+    assert result["listing"]["purchase_eligibility"] == "unknown"
+
+
+def test_turkish_stock_does_not_override_identity_conflict_or_description_only_text():
+    html = '<span id="productTitle">Synthetic book</span><input id="ASIN" value="B0TEST0002"><div id="availability">Stokta var</div>'
+    result = extract_book_metadata(html, "https://www.amazon.com.tr/dp/B0TEST0001")
+    assert result["identity_conflict"] is True
+    assert result["listing"]["availability"] == "unknown"
+    assert "listing.availability" not in result["provenance"]["fields"]
+    html = '<span id="productTitle">Synthetic book</span><div id="bookDescription_feature_div">Stokta var</div>'
+    assert extract_book_metadata(html, "https://www.amazon.com.tr/dp/B0TEST0001")["listing"]["availability"] == "unknown"
+
+
+def test_page_count_does_not_take_another_binding_when_current_format_is_known():
+    html = '''<span id="productTitle">Synthetic book</span>
+    <div id="tmmSwatches"><div class="selected"><span class="a-button-text">Kindle Edition</span></div></div>
+    <div id="detailBullets_feature_div"><li><b class="a-text-bold">Ciltli Kapak:</b>400 sayfa</li></div>'''
+    result = extract_book_metadata(html, "https://www.amazon.com.tr/dp/B0TEST0001")
+    assert result["edition"]["format"] == "Kindle"
+    assert result["edition"]["page_count"] is None
+
+
 @pytest.mark.parametrize("rating_text", ["4,5 sur 5 étoiles", "5つ星のうち4.5", "4,5 von 5 Sternen", "4.5 out of 5 stars"])
 def test_international_rating_does_not_read_denominator_as_average(rating_text):
     html = f'<span id="productTitle">Book</span><span id="acrPopover"><span class="a-icon-alt">{rating_text}</span></span>'

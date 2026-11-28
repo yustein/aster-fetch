@@ -50,6 +50,7 @@ def browser_capabilities() -> dict:
         process_monitor_available = False
     enabled = os.environ.get("ASTER_SEARCH_BROWSER_ENABLED", "").lower() in {"1", "true", "yes"}
     supported_platform = sys.platform.startswith("linux")
+    transport = os.environ.get("ASTER_SEARCH_BROWSER_TRANSPORT", "bridge").lower()
     return {
         "enabled": enabled,
         "available": package_available and process_monitor_available and supported_platform,
@@ -63,12 +64,17 @@ def browser_capabilities() -> dict:
         "chromium_sandbox_required": True,
         "os_egress_isolation": False,
         "support_level": "experimental_trusted_single_user",
-        "network_policy": "pinned_http_fetch_and_route_fulfill",
+        "transport": transport,
+        "network_policy": (
+            "dns_pinned_https_connect_proxy" if transport == "native"
+            else "pinned_http_fetch_and_route_fulfill"
+        ),
+        "interaction_profiles": ["none", "amazon_author"] if transport == "native" else ["none"],
         "limits": dict(BROWSER_LIMITS),
         "limitations": [
             ISOLATION_WARNING,
-            "Only GET/HEAD requests; POST APIs, WebSockets, service workers, downloads and popups are blocked.",
-            "Main-page HTTP redirects are resolved before navigation; later resource redirects are blocked.",
+            "GET/HEAD only by default; native amazon_author also allows the fixed public catalogue read POST. Arbitrary POST, WebSockets, service workers, downloads and popups are blocked.",
+            "The default bridge blocks later redirects; native transport pins every HTTPS tunnel and keeps only ephemeral session cookies.",
             "No authentication, caller cookies, automatic challenge bypass or guarantee of catalogue completeness.",
         ],
     }
@@ -341,23 +347,46 @@ async def render_document(
     wait_ms: int = 500,
     timeout_seconds: int = 35,
     allowed_hosts: frozenset[str] | None = None,
+    interaction_profile: str = "none",
+    max_actions: int = 40,
+    content_profile: str = "document",
 ) -> dict:
     """Render a bounded public document; opt-in and supported Chromium required."""
     result = _browser_envelope(url)
     try:
         source_url = str(parse_http_url(url))
+        if content_profile not in {"document", "amazon_product"}:
+            raise ValueError("content_profile must be document or amazon_product")
+        if content_profile == "amazon_product":
+            from .books import _product_url
+            if _product_url(source_url) is None:
+                raise ValueError("The product content profile requires an Amazon product URL")
+        if interaction_profile not in {"none", "amazon_author"}:
+            raise ValueError("interaction_profile must be none or amazon_author")
+        author_profile = interaction_profile == "amazon_author"
+        if author_profile:
+            from .author_profile import _author_identity
+            from .author_state import _source_identity
+            identity = _source_identity(source_url)
+            if identity is None or _author_identity(source_url) is None:
+                raise ValueError("The amazon_author profile requires an Amazon author storefront URL")
+            if allowed_hosts is None:
+                market = identity[1]
+                allowed_hosts = frozenset({market, "www." + market, "m." + market, "smile." + market})
+        if isinstance(max_actions, bool) or not isinstance(max_actions, int) or not 1 <= max_actions <= 40:
+            raise ValueError("max_actions must be an integer between 1 and 40")
         if (
             isinstance(max_scrolls, bool)
             or not isinstance(max_scrolls, int)
-            or not 0 <= max_scrolls <= 10
+            or not 0 <= max_scrolls <= (100 if author_profile else 10)
         ):
             raise ValueError("max_scrolls must be an integer between 0 and 10")
-        if isinstance(wait_ms, bool) or not isinstance(wait_ms, int) or not 100 <= wait_ms <= 2000:
-            raise ValueError("wait_ms must be an integer between 100 and 2000")
+        if isinstance(wait_ms, bool) or not isinstance(wait_ms, int) or not 100 <= wait_ms <= (8000 if author_profile else 2000):
+            raise ValueError("wait_ms is outside the selected profile's bounded range")
         if (
             isinstance(timeout_seconds, bool)
             or not isinstance(timeout_seconds, int)
-            or not 5 <= timeout_seconds <= 60
+            or not 5 <= timeout_seconds <= (300 if author_profile else 60)
         ):
             raise ValueError("timeout_seconds must be an integer between 5 and 60")
         if allowed_hosts is not None and parse_http_url(url).host not in allowed_hosts:
@@ -369,6 +398,18 @@ async def render_document(
         result.update(error_code="invalid_argument", error=str(exc))
         return result
     capabilities = browser_capabilities()
+    if capabilities["transport"] not in {"bridge", "native"}:
+        result.update(error_code="invalid_browser_transport", error="Operator transport must be bridge or native.")
+        return result
+    if capabilities["transport"] == "native" and parse_http_url(source_url).scheme != "https":
+        result.update(error_code="https_required", error="The native browser transport supports HTTPS URLs only.")
+        return result
+    if author_profile and capabilities["transport"] != "native":
+        result.update(
+            error_code="profile_requires_native_transport",
+            error="The Amazon author profile requires operator-selected ASTER_SEARCH_BROWSER_TRANSPORT=native.",
+        )
+        return result
     if not capabilities["enabled"]:
         result.update(
             error_code="browser_disabled",
@@ -387,6 +428,10 @@ async def render_document(
         "wait_ms": wait_ms,
         "timeout_seconds": timeout_seconds,
         "allowed_hosts": sorted(allowed_hosts) if allowed_hosts is not None else None,
+        "transport": capabilities["transport"],
+        "interaction_profile": interaction_profile,
+        "max_actions": max_actions,
+        "content_profile": content_profile,
     }
     try:
         return await _run_worker(payload)
@@ -416,6 +461,8 @@ async def render_page(
     max_scrolls: int = 4,
     wait_ms: int = 500,
     timeout_seconds: int = 35,
+    interaction_profile: str = "none",
+    max_actions: int = 40,
 ) -> dict:
     """Return rendered text/Markdown while preserving traversal evidence."""
     if output_format not in {"markdown", "text"}:
@@ -435,7 +482,8 @@ async def render_page(
             "error": "max_chars must be an integer between 1 and 100000",
         }
     result = await render_document(
-        url, max_scrolls=max_scrolls, wait_ms=wait_ms, timeout_seconds=timeout_seconds
+        url, max_scrolls=max_scrolls, wait_ms=wait_ms, timeout_seconds=timeout_seconds,
+        interaction_profile=interaction_profile, max_actions=max_actions,
     )
     if result["status"] != "ok":
         return result

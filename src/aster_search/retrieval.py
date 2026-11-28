@@ -189,9 +189,17 @@ def _blocked_html(html: str) -> bool:
         "robot check",
         "amazon sign-in",
         "access denied",
+        "access restricted",
         "just a moment...",
         "attention required! | cloudflare",
     }:
+        return True
+    # Some origins return their automation-denial page with HTTP 200 and a
+    # generic site title. Require the visible denial heading plus its distinctive
+    # notice, avoiding articles which merely mention agent-access policies.
+    if "unauthorized ai agent" in sample and re.search(
+        r"<h[1-3][^>]*>\s*access restricted\s*</h[1-3]>", sample
+    ):
         return True
     # Inspect actual controls, not words in an article about CAPTCHA systems.
     # A legitimate page can mention these strings or contain a Turnstile widget.

@@ -1,7 +1,22 @@
 # Aster Search — product specification
 
 Design baseline: 28 November 2026. This document describes the intended product;
-the [roadmap](ROADMAP.md) separates the first implementation from later work.
+the [roadmap](ROADMAP.md) separates implemented features from later work.
+
+## Current implementation boundary
+
+The 0.2 development line implements fourteen MCP tools and CLI workflows for
+provider search, HTTP/browser retrieval, fixed public Amazon author expansion,
+public embedded-state parsing, metadata, explicit rankings, local inventory and
+evidence-based store suggestions. Inventory checkpoints preserve observation
+history; resumable enrichment and JSON/CSV export are available through the CLI.
+The pure MCP inventory/store tools neither fetch nor write files.
+
+The broader requirements below remain the product direction. Complete author
+coverage, automatic international edition matching, geolocation, a website widget,
+full review retrieval/sentiment, private KDP adapters, monitoring and commercial
+skills are not delivered. MCP includes optional Streamable HTTP; a separate general
+REST API is still a target, not an implemented endpoint set.
 
 ## Purpose
 
@@ -26,7 +41,7 @@ APIs are explicit retrieval options.
 | Site adapters | Amazon and other site-specific parsing, pagination and identity rules. |
 | Skills | Portable task workflows, validation rules and output schemas. |
 | Intelligence | Comparisons, rankings and source-linked answers. |
-| Evidence store | Permitted snapshots, change history and reproducible measurements. |
+| Evidence store | Local immutable observations and reproducible projections now; broader permitted snapshots, trend queries and monitoring later. |
 | Evaluation and release | Independent regression checks and controlled deployment of proposed improvements. |
 
 The target interface set is MCP, REST and CLI. Output includes Markdown, plain
@@ -72,8 +87,10 @@ The initial integration target is TheCode.Wiki. Retain its canonical book pages,
 existing catalogue, editorial corrections and downloads. Propose catalogue changes
 as reviewable diffs before applying website updates.
 
-Suggest a marketplace using approximate country information and let the reader
-choose another. Do not force redirects. A country suggestion is not proof of
+The implemented pure selector accepts a caller-supplied country and listing
+evidence. The future website integration may suggest a marketplace using
+approximate country information and must let the reader choose another.
+Do not force redirects. A country suggestion is not proof of
 delivery eligibility, Kindle account eligibility or available formats. Verify
 individual edition listings; never obtain a supposedly verified link by simply
 replacing an Amazon hostname. Offer clearly labelled international alternatives
@@ -101,6 +118,7 @@ Extractor, Amazon Author Intelligence, Global
 Bookstore, Review Intelligence, Shopping Intelligence, Academic Research, Website
 Monitor, Catalogue Auditor, Author Analytics and a Publisher Suite.
 
+No independent skill package is included in the core development release.
 Agensi is a proposed sales channel. Skills declare compatible tools, providers,
 costs, limits and output contracts. Hosted plans, subscriptions, bundles and paid
 skills remain options. Marketplace

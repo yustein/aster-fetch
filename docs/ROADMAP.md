@@ -1,77 +1,75 @@
 # Delivery roadmap
 
-Baseline: 28 November 2026. These are acceptance gates; see README/changelog for
-implementation and test results. No delivery dates are committed.
+Baseline: 28 November 2026. Gates describe required evidence, not committed dates.
+[Development status](DEVELOPMENT_STATUS.md) distinguishes implementation from
+verification. All checks run on development/operator machines; GitHub Actions is
+not used.
 
-## 0.1 — First runnable foundation
+## Delivered foundation: 0.1
 
-Scope: Python package, MCP tools, CLI, Docker setup, bounded HTTP retrieval,
-Markdown/text extraction and JSON results; configurable SearXNG and Brave
-search; HTML-based Amazon metadata and discovered-link parsing; explicit-metric
-book ranking; synthetic fixtures and automated tests.
+Python package, MCP/CLI, Docker recipe, bounded public HTTP retrieval,
+Markdown/text/JSON output, batch reads, configurable SearXNG/Brave search,
+Amazon metadata and loaded-link parsing, ISBN validation and explicit rankings.
+Missing configuration, blocked pages, truncated content and identity ambiguity
+produce explicit results rather than fabricated data.
 
-Acceptance gates:
+## Current development: 0.2
 
-- A fresh installation can list and invoke tools through MCP.
-- Missing search configuration produces a useful structured error.
-- Fetching respects byte, character, time and redirect limits; blocks non-public
-  addresses and credential-bearing URLs; preserves TLS checks and DNS safety.
-- Blocked, failed, truncated and successful reads remain distinguishable.
-- Identifier validation, duplicate handling and incomplete-catalogue reporting
-  survive malformed and misleading inputs.
-- Rankings disclose coverage, missing values, ties and their chosen measure.
-- Public files contain no secrets, private reports or invented real reviews.
+Implemented: opt-in Linux rendering; bridge and native pinned-HTTPS transports;
+fixed author All Books/Show more interactions; cumulative structured cards;
+whitelisted public embedded state; bounded catalogue traversal; public-byline
+checks; reference coverage; durable inventory/import/export; resumable metadata
+refresh; and pure country/format bookstore suggestions from supplied evidence.
 
-This milestone does **not** deliver full dynamic catalogue traversal, unrestricted
-Amazon access, private KDP ingestion, complete author rankings, website changes,
-scheduled monitoring or commercial marketplace publication.
+Acceptance gates still matter after the code exists:
 
-## 0.2 — Bounded rendering and catalogue traversal
+- Verify sandboxed runtime operation and descendant cleanup on supported hosts.
+- Reconcile observed card/work/edition identities against an independent reference;
+  keep unknown products, series containers and recommendation contamination separate.
+- Exercise changing layouts, virtualized cards, ambiguous controls, denied responses,
+  uncertain clicks, time limits and partial metadata without losing earlier evidence.
+- Measure extraction coverage and cost separately from retrieval success. A complete
+  display-count match cannot certify an entire bibliography or all editions.
+- Keep public fixtures synthetic and secret-free; report source/transport limitations.
 
-Implemented in the development line: an opt-in Linux Chromium worker, controlled
-HTTP request fulfillment, bounded scrolling and cumulative observed links;
-same-author observed pagination; optional metadata and observed format-link
-expansion; public-byline attribution; reference-ASIN coverage; explicit budget,
-failure and stopping reports. Both new operations have MCP and CLI entry points.
+## Next: catalogue integration and international stores
 
-The worker is experimental for operator-controlled single-user deployment.
-Request routing and a browser sandbox do not replace external OS network/resource
-isolation. Tests and live verification are listed in [development status](DEVELOPMENT_STATUS.md).
-All verification runs on development/operator machines; GitHub Actions is not used.
+Build verified cross-marketplace edition matching and bounded listing refresh.
+Connect existing inventory/export evidence to a reader-controlled website selector,
+with explicit country choice, optional coarse geolocation, fallback choices and
+freshness labels. Keep current editorial corrections and review proposed website
+changes before publication. Never replace a hostname and label the result verified.
 
-Still required before claiming exhaustive author coverage: reference-catalogue
-reconciliation, site-specific expandable controls and format selectors beyond
-observed links, dynamic request patterns unsupported by the current GET/HEAD
-policy, and an explicit approved provider adapter where needed. A Load More
-button or a blocked endpoint remains a reported gap, not an empty result.
+Publisher observations can already be imported in the JSON schema. Dedicated
+publisher-file/KDP import adapters, authorization boundaries and private report
+handling remain future work. Private analytics must stay out of public responses.
 
-## 0.3 — Reconciled author catalogue and marketplaces
+## Reviews, questions and historical analysis
 
-Add publisher-file imports and optional authorized KDP records, edition matching,
-provenance/conflict handling, marketplace-specific listing checks and incremental
-updates. Preserve unknowns instead of inventing absence. Build the TheCode.Wiki
-integration and reader-controlled store suggestion on verified mappings.
+Extend permitted review retrieval, source-linked summaries and sentiment with
+clear coverage. Local observation history exists; trend queries, dashboards and
+scheduled observation storage do not. Add only comparable time-window metrics and
+keep sales, ratings, downloads, reading engagement and traffic distinct. Do not
+turn ranks or ratings into invented sales estimates.
 
-## 0.4 — Reviews, questions and historical intelligence
+## Monitoring and portable specialized skills
 
-Add permitted review retrieval, deduplication, source-linked summaries and trend
-storage. Extend rankings to comparable sales ranks, authorized sales/downloads,
-and recent growth with clear time windows. Evaluate representative questions
-against explicit expected answers; do not hide incomparable signals in an opaque
-“popularity” score. Separate public display rights from internal processing.
+Add durable schedules, topic/site/change monitors, signed webhooks, idempotent
+retry rules and independent reader cursors. Resumable local enrichment already
+exists; a distributed job service is separate work.
 
-## 0.5 — Monitoring and portable skills
+Package independently installable workflows with declared MCP dependencies,
+versions, provider costs, validation rules and output schemas. Candidate skills
+include Web Reader, Dynamic Extractor, Amazon Author Intelligence, Global Bookstore,
+Review Intelligence, Catalogue Auditor, Author Analytics and Publisher Suite.
+Skill creation, hosted subscriptions and marketplace publication are not delivered
+by the core package. Verify current Agensi eligibility and commercial terms before
+submission; prices and delivery estimates remain unapproved.
 
-Add durable jobs, resumable batch work, content/price/availability changes,
-topic monitors, signed webhooks, idempotent retries and per-reader cursors.
-Package independent skills with declared dependencies, version history, schemas
-and examples. Verify Agensi's current acceptance and commercial terms before
-submission. Selling, deployment and automatic publication are separate actions.
+## Later search quality and scale
 
-## Later — Search quality and scale
-
-Evaluate semantic reranking, multilingual retrieval, selective archive ingestion,
-specialist indexes and feedback-driven parser improvements. Use real query and
-extraction failures as regression cases; require independent evaluation before
-release. Measure success, freshness, useful content coverage, latency, resource
-usage and cost before expanding infrastructure.
+Evaluate multilingual retrieval, semantic reranking, selective archive ingestion,
+specialist indexes and evidence-based parser improvements. Use observed failures
+as regression cases and measure freshness, useful coverage, latency, resources and
+cost before expanding infrastructure. An internet-wide search index is not the
+current implementation.
