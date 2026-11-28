@@ -123,9 +123,9 @@ async def test_browser_and_catalogue_mcp_limits_reject_before_execution():
     mcp = server.create_server()
     for name, arguments in (
         ("render_page", {"url": "https://example.com", "max_scrolls": 101}),
-        ("render_page", {"url": "https://example.com", "timeout_seconds": 601}),
+        ("render_page", {"url": "https://example.com", "timeout_seconds": 1201}),
         ("crawl_author_catalogue", {"url": "https://www.amazon.com/stores/-/author/B012345678",
-                                     "timeout_seconds": 601}),
+                                     "timeout_seconds": 1201}),
         ("crawl_author_catalogue", {"url": "https://www.amazon.com/stores/-/author/B012345678",
                                      "max_pages": 21}),
         ("crawl_author_catalogue", {"url": "https://www.amazon.com/stores/-/author/B012345678",
@@ -133,6 +133,16 @@ async def test_browser_and_catalogue_mcp_limits_reject_before_execution():
     ):
         with pytest.raises(Exception, match="validation error"):
             await mcp.call_tool(name, arguments)
+
+    _, generic = await mcp.call_tool(
+        "render_page", {"url": "https://example.com", "timeout_seconds": 61}
+    )
+    assert generic["error_code"] == "invalid_argument"
+    _, http_catalogue = await mcp.call_tool(
+        "crawl_author_catalogue",
+        {"url": "https://www.amazon.com/stores/-/author/B012345678", "timeout_seconds": 601},
+    )
+    assert http_catalogue["error_code"] == "invalid_limits"
 
 
 async def test_capabilities_does_not_imply_browser_runtime_verified(monkeypatch):

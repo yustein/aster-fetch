@@ -252,7 +252,7 @@ def main() -> None:
     render.add_argument("--max-chars", type=int, default=20_000)
     render.add_argument("--max-scrolls", type=int, default=4)
     render.add_argument("--wait-ms", type=int, default=500)
-    render.add_argument("--timeout", type=int, default=35)
+    render.add_argument("--timeout", type=int, help="Overall timeout in seconds. Defaults to 900 for the author profile and 35 for other renders.")
     render.add_argument("--profile", choices=("none", "amazon_author"), default="none")
     render.add_argument("--max-actions", type=int, default=40)
     catalogue_cmd = commands.add_parser(
@@ -263,7 +263,7 @@ def main() -> None:
     catalogue_cmd.add_argument("--max-pages", type=int, default=5)
     catalogue_cmd.add_argument("--max-books", type=int, default=100)
     catalogue_cmd.add_argument("--max-scrolls", type=int, default=4)
-    catalogue_cmd.add_argument("--timeout", type=int, default=120)
+    catalogue_cmd.add_argument("--timeout", type=int, help="Overall timeout in seconds. Defaults to 900 in browser mode and 120 in HTTP mode.")
     catalogue_cmd.add_argument("--metadata", action="store_true")
     catalogue_cmd.add_argument("--expected-asin", action="append", default=None)
     catalogue_cmd.add_argument(

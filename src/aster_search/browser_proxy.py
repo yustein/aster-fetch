@@ -24,6 +24,7 @@ from collections import Counter
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
+from .browser_limits import AUTHOR_BROWSER_MAX_TIMEOUT_SECONDS
 from .security import URLRejected, ValidatedTarget, parse_http_url, public_address, validate_target
 
 MAX_HEADER_BYTES = 16_384
@@ -187,7 +188,7 @@ class PinnedConnectProxy:
             if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= maximum:
                 raise ValueError("Proxy count and byte limits are outside supported bounds.")
         for value, maximum in (
-            (timeout_seconds, 600),
+            (timeout_seconds, AUTHOR_BROWSER_MAX_TIMEOUT_SECONDS),
             (connect_timeout_seconds, 15),
             (idle_timeout_seconds, 30),
             (handshake_timeout_seconds, 10),

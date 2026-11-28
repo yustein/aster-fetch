@@ -18,11 +18,15 @@ from urllib.parse import parse_qsl, unquote, urlencode, urlsplit, urlunsplit
 from bs4 import BeautifulSoup
 
 from . import books, retrieval
+from .browser_limits import (
+    AUTHOR_BROWSER_DEFAULT_TIMEOUT_SECONDS,
+    AUTHOR_BROWSER_MAX_TIMEOUT_SECONDS,
+)
 
 MAX_PAGES = 20
 MAX_BOOKS = 1000
 MAX_SCROLLS = 10
-MAX_TIMEOUT_SECONDS = 600
+MAX_HTTP_TIMEOUT_SECONDS = 600
 MAX_DIAGNOSTICS = 100
 MAX_DESCRIPTION_CHARS = 4000
 MAX_REVIEW_METADATA = 5
@@ -173,7 +177,7 @@ async def crawl_author_catalogue(
     max_books: int = 100,
     include_metadata: bool = False,
     max_scrolls: int = 4,
-    timeout_seconds: int = 120,
+    timeout_seconds: int | None = None,
     expected_asins: list[str] | None = None,
     fetcher: Fetcher | None = None,
 ) -> dict[str, Any]:
@@ -186,10 +190,13 @@ async def crawl_author_catalogue(
     the ``fetch_document`` / ``render_document`` keyword interface, not an MCP
     argument. Every request shares a total run deadline.
     """
+    if timeout_seconds is None:
+        timeout_seconds = AUTHOR_BROWSER_DEFAULT_TIMEOUT_SECONDS if mode == "browser" else 120
+    timeout_ceiling = AUTHOR_BROWSER_MAX_TIMEOUT_SECONDS if mode == "browser" else MAX_HTTP_TIMEOUT_SECONDS
     for name, value, ceiling in (
         ("max_pages", max_pages, MAX_PAGES),
         ("max_books", max_books, MAX_BOOKS),
-        ("timeout_seconds", timeout_seconds, MAX_TIMEOUT_SECONDS),
+        ("timeout_seconds", timeout_seconds, timeout_ceiling),
     ):
         if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= ceiling:
             return {"status": "error", "error_code": "invalid_limits", "error": f"{name} must be an integer from 1 through {ceiling}."}
@@ -285,7 +292,7 @@ async def crawl_author_catalogue(
             if kind == "catalogue":
                 options.update(
                     interaction_profile="amazon_author", wait_ms=5000,
-                    timeout_seconds=max(5, min(MAX_TIMEOUT_SECONDS, int(remaining))),
+                    timeout_seconds=max(5, min(AUTHOR_BROWSER_MAX_TIMEOUT_SECONDS, int(remaining))),
                 )
             else:
                 options["content_profile"] = "amazon_product"

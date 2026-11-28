@@ -139,7 +139,7 @@ the Amazon author interaction profile; no tool argument can change transport.
 export ASTER_SEARCH_BROWSER_TRANSPORT=native
 # Set AUTHOR_URL to the actual public author storefront URL you want to read.
 uv run --frozen aster-search render "$AUTHOR_URL" \
-  --profile amazon_author --wait-ms 5000 --timeout 600 \
+  --profile amazon_author --wait-ms 5000 --timeout 900 \
   --max-actions 40 --max-chars 100000 > author-result.json
 ```
 
@@ -150,12 +150,13 @@ public catalogue-read POST; arbitrary POSTs remain blocked. Explicit denials sto
 further catalogue reads. The result also captures a safe subset of the page's
 public embedded catalogue state, without raw session data.
 
-For bounded catalogue traversal and optional per-listing metadata:
+For bounded catalogue traversal and optional per-listing metadata, browser mode
+defaults to 900 seconds and accepts up to 1,200 seconds:
 
 ```bash
 uv run --frozen aster-search catalogue \
   "$AUTHOR_URL" --mode browser --max-pages 5 --max-books 100 \
-  --timeout 600 --metadata
+  --timeout 900 --metadata
 ```
 
 Use repeated `--expected-asin` arguments to compare against a known reference list.

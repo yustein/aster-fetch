@@ -94,18 +94,19 @@ async def test_post_redirect_is_not_fulfilled():
     assert policy.state.failures[0]["code"] == "catalogue_post_redirect_denied"
 
 
-async def test_operator_selects_native_transport_not_tool_caller(monkeypatch):
+@pytest.mark.parametrize(("timeout", "expected"), [(None, 900), (1200, 1200)])
+async def test_operator_selects_native_transport_not_tool_caller(monkeypatch, timeout, expected):
     monkeypatch.setenv("ASTER_SEARCH_BROWSER_ENABLED", "1")
     monkeypatch.setenv("ASTER_SEARCH_BROWSER_TRANSPORT", "native")
     monkeypatch.setattr(browser.importlib.util, "find_spec", lambda name: object())
     worker = AsyncMock(return_value={"status": "ok"})
     monkeypatch.setattr(browser, "_run_worker", worker)
-    await browser.render_document(URL, interaction_profile="amazon_author", wait_ms=5000, timeout_seconds=600)
+    await browser.render_document(URL, interaction_profile="amazon_author", wait_ms=5000, timeout_seconds=timeout)
     payload = deepcopy(worker.call_args.args[0])
     assert payload["transport"] == "native"
     assert payload["interaction_profile"] == "amazon_author"
     assert payload["wait_ms"] == 5000
-    assert payload["timeout_seconds"] == 600
+    assert payload["timeout_seconds"] == expected
 
 
 async def test_native_plain_http_and_unknown_profile_are_rejected(monkeypatch):
@@ -113,7 +114,8 @@ async def test_native_plain_http_and_unknown_profile_are_rejected(monkeypatch):
     for url, kwargs, code in [
         ("http://example.com", {}, "https_required"),
         (URL, {"interaction_profile": "click_anything"}, "invalid_argument"),
-        (URL, {"interaction_profile": "amazon_author", "timeout_seconds": 601}, "invalid_argument"),
+        (URL, {"interaction_profile": "amazon_author", "timeout_seconds": 1201}, "invalid_argument"),
+        ("https://example.com", {"timeout_seconds": 61}, "invalid_argument"),
         ("https://example.com", {"interaction_profile": "amazon_author"}, "invalid_argument"),
     ]:
         result = await browser.render_document(url, **kwargs)

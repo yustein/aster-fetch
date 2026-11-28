@@ -14,6 +14,7 @@ from pydantic import Field
 from starlette.responses import JSONResponse
 
 from . import __version__, books, browser, catalogue, extraction, retrieval, search
+from .browser_limits import AUTHOR_BROWSER_MAX_TIMEOUT_SECONDS
 from .security import parse_http_url
 
 READ_ONLY = ToolAnnotations(
@@ -25,6 +26,7 @@ LOCAL_ONLY = ToolAnnotations(
 Url = Annotated[str, Field(min_length=1, max_length=8192)]
 Html = Annotated[str, Field(max_length=200_000)]
 Chars = Annotated[int, Field(ge=1, le=100_000)]
+BrowserTimeout = Annotated[int, Field(ge=5, le=AUTHOR_BROWSER_MAX_TIMEOUT_SECONDS)]
 
 
 def create_server(host: str = "127.0.0.1", port: int = 8787) -> FastMCP:
@@ -117,11 +119,11 @@ def create_server(host: str = "127.0.0.1", port: int = 8787) -> FastMCP:
         max_chars: Chars = 20_000,
         max_scrolls: Annotated[int, Field(ge=0, le=100)] = 4,
         wait_ms: Annotated[int, Field(ge=100, le=8000)] = 500,
-        timeout_seconds: Annotated[int, Field(ge=5, le=600)] = 35,
+        timeout_seconds: BrowserTimeout | None = None,
         interaction_profile: Literal["none", "amazon_author"] = "none",
         max_actions: Annotated[int, Field(ge=1, le=40)] = 40,
     ) -> dict[str, Any]:
-        """Render public JavaScript content in an explicitly enabled browser worker; report limits."""
+        """Render public JavaScript. Author profile defaults to 900 seconds; other renders default to 35."""
         return await browser.render_page(
             url, output_format, max_chars, max_scrolls=max_scrolls,
             wait_ms=wait_ms, timeout_seconds=timeout_seconds,
@@ -273,13 +275,13 @@ def create_server(host: str = "127.0.0.1", port: int = 8787) -> FastMCP:
         max_books: Annotated[int, Field(ge=1, le=1000)] = 100,
         include_metadata: bool = False,
         max_scrolls: Annotated[int, Field(ge=0, le=10)] = 4,
-        timeout_seconds: Annotated[int, Field(ge=5, le=600)] = 120,
+        timeout_seconds: BrowserTimeout | None = None,
         expected_asins: Annotated[
             list[Annotated[str, Field(pattern=r"^[A-Za-z0-9]{10}$")]],
             Field(min_length=1, max_length=1000)
         ] | None = None,
     ) -> dict[str, Any]:
-        """Traverse observed same-author pages with budgets, attribution evidence and reference coverage."""
+        """Traverse same-author pages. Browser mode defaults to 900 seconds; HTTP mode defaults to 120."""
         return await catalogue.crawl_author_catalogue(
             url, mode=mode, max_pages=max_pages, max_books=max_books,
             include_metadata=include_metadata, max_scrolls=max_scrolls,

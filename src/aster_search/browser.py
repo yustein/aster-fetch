@@ -15,6 +15,10 @@ import signal
 import sys
 from pathlib import Path
 
+from .browser_limits import (
+    AUTHOR_BROWSER_DEFAULT_TIMEOUT_SECONDS,
+    AUTHOR_BROWSER_MAX_TIMEOUT_SECONDS,
+)
 from .extraction import MAX_OUTPUT_CHARS, extract_html
 from .retrieval import _envelope
 from .security import URLRejected, parse_http_url
@@ -25,6 +29,8 @@ BROWSER_LIMITS = {
     "max_scrolls": 10,
     "max_wait_ms": 2000,
     "max_timeout_seconds": 60,
+    "max_author_timeout_seconds": AUTHOR_BROWSER_MAX_TIMEOUT_SECONDS,
+    "default_author_timeout_seconds": AUTHOR_BROWSER_DEFAULT_TIMEOUT_SECONDS,
     "max_requests": 80,
     "max_parallel_requests": 4,
     "max_total_download_bytes": 12_000_000,
@@ -345,7 +351,7 @@ async def render_document(
     *,
     max_scrolls: int = 4,
     wait_ms: int = 500,
-    timeout_seconds: int = 35,
+    timeout_seconds: int | None = None,
     allowed_hosts: frozenset[str] | None = None,
     interaction_profile: str = "none",
     max_actions: int = 40,
@@ -383,12 +389,17 @@ async def render_document(
             raise ValueError("max_scrolls must be an integer between 0 and 10")
         if isinstance(wait_ms, bool) or not isinstance(wait_ms, int) or not 100 <= wait_ms <= (8000 if author_profile else 2000):
             raise ValueError("wait_ms is outside the selected profile's bounded range")
+        if timeout_seconds is None:
+            timeout_seconds = AUTHOR_BROWSER_DEFAULT_TIMEOUT_SECONDS if author_profile else 35
+        timeout_ceiling = (
+            AUTHOR_BROWSER_MAX_TIMEOUT_SECONDS if author_profile else BROWSER_LIMITS["max_timeout_seconds"]
+        )
         if (
             isinstance(timeout_seconds, bool)
             or not isinstance(timeout_seconds, int)
-            or not 5 <= timeout_seconds <= (600 if author_profile else 60)
+            or not 5 <= timeout_seconds <= timeout_ceiling
         ):
-            raise ValueError(f"timeout_seconds must be an integer between 5 and {600 if author_profile else 60}")
+            raise ValueError(f"timeout_seconds must be an integer between 5 and {timeout_ceiling}")
         if allowed_hosts is not None and parse_http_url(url).host not in allowed_hosts:
             raise URLRejected("host_not_allowed", "The destination is outside the permitted hosts.")
     except URLRejected as exc:
@@ -460,7 +471,7 @@ async def render_page(
     *,
     max_scrolls: int = 4,
     wait_ms: int = 500,
-    timeout_seconds: int = 35,
+    timeout_seconds: int | None = None,
     interaction_profile: str = "none",
     max_actions: int = 40,
 ) -> dict:
