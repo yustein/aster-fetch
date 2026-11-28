@@ -7,9 +7,9 @@ unverified planning inputs.
 
 | Decision | Consequence |
 | --- | --- |
-| Use the single name **Aster Search**. | General search, site access and Amazon intelligence share one platform. |
+| Use the single name **Aster Search**. | Web retrieval, extraction and Amazon intelligence share one platform. |
 | Publish a public, self-hosted MCP version and begin development. | Provide runnable code, installation instructions and tests; keep operational secrets and private records out of the repository. |
-| Retain real-time search and content extraction as the core. | Book features extend the service; they do not replace general retrieval. |
+| Make web retrieval and evidence extraction the core. | Agents can supply URLs directly or use optional discovery adapters. |
 | Support Markdown and other AI-readable output. | Preserve source evidence and structured data as well as readable text. |
 | Discover complete author catalogues and all editions. | Track coverage and unknowns; do not present partial extraction as complete. |
 | Include ratings and reviews. | Separate average stars, rating counts, written reviews and shared groups. |

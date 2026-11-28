@@ -19,7 +19,7 @@ from .security import URLRejected, parse_http_url, url_origin, validate_target
 MAX_DOWNLOAD_BYTES = 2_000_000
 MAX_REDIRECTS = 5
 REQUEST_DEADLINE_SECONDS = 30
-USER_AGENT = "AsterSearch/0.1 (+https://github.com/yustein/aster-search-mcp)"
+USER_AGENT = "AsterFetch/0.3 (+https://github.com/yustein/aster-fetch)"
 
 
 class RetrievalError(Exception):

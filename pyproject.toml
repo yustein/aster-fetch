@@ -28,9 +28,9 @@ dev = ["pytest>=8,<10", "pytest-asyncio>=1,<2", "respx>=0.22,<1", "ruff>=0.14,<1
 aster-search = "aster_search.cli:main"
 
 [project.urls]
-Homepage = "https://github.com/yustein/aster-search-mcp"
-Repository = "https://github.com/yustein/aster-search-mcp"
-Issues = "https://github.com/yustein/aster-search-mcp/issues"
+Homepage = "https://github.com/yustein/aster-fetch"
+Repository = "https://github.com/yustein/aster-fetch"
+Issues = "https://github.com/yustein/aster-fetch/issues"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/aster_search"]

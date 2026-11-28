@@ -3,7 +3,7 @@ use_default_settings:
   engines:
     keep_only: [wiby]
 general:
-  instance_name: "Aster Search and Retrieve"
+  instance_name: "Aster Fetch"
   debug: false
   enable_metrics: false
 search:
@@ -22,7 +22,7 @@ outgoing:
   request_timeout: 4.0
   max_request_timeout: 9.0
   pool_connections: 12
-  useragent_suffix: "(https://github.com/yustein/aster-search-mcp)"
+  useragent_suffix: "(https://github.com/yustein/aster-fetch)"
 engines:
   - name: freeserp
     engine: json_engine
@@ -37,7 +37,7 @@ engines:
     timeout: 8.0
     weight: 1.6
     headers: &agent_headers
-      User-Agent: "AsterSearchAndRetrieve/0.3 (+https://github.com/yustein/aster-search-mcp)"
+      User-Agent: "AsterFetch/0.3 (+https://github.com/yustein/aster-fetch)"
       Accept: "application/json"
     about:
       website: "https://freeserp.ai/"

@@ -244,7 +244,7 @@ async def test_keenable_uses_public_api_and_preserves_provenance(monkeypatch):
         "snippet_max_length": ["2000"], "disable_cards": ["true"],
     }
     assert request.call_args.kwargs["headers"] == {
-        "Accept": "application/json", "X-Keenable-Title": "Aster Search and Retrieve"
+        "Accept": "application/json", "X-Keenable-Title": "Aster Fetch"
     }
     assert request.call_args.kwargs["trusted_origins"] == frozenset()
     assert request.call_args.kwargs["allow_redirects"] is False

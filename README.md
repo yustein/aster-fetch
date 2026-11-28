@@ -1,13 +1,13 @@
-# Aster Search and Retrieve MCP
+# Aster Fetch
 
-Self-hosted web search and AI-readable content extraction, with Amazon book and
-author intelligence. **Version 0.3.0 is a development release with experimental
+Self-hosted web retrieval, rendering and AI-readable evidence extraction, with
+Amazon book and author intelligence. **Version 0.3.0 is a development release with experimental
 dynamic rendering, bounded author expansion, durable inventory and store suggestions.**
 
-Aster Search and Retrieve brings general web retrieval and specialist workflows into one MCP
-server. The public core is MIT-licensed and runs without an Aster-hosted account.
-Direct page reads and offline analysis require no paid API key. Search uses your
-own SearXNG instance, Brave Search API credentials or an optional Keenable adapter.
+Aster Fetch reads public web sources, extracts structured data and records source
+provenance through MCP. The public core is MIT-licensed and runs without an Aster-hosted account.
+Direct page reads and offline analysis require no paid API key. Give Aster a source
+URL directly, or use the optional SearXNG, Brave or Keenable adapter to find one.
 
 ## What works in this version
 
@@ -56,8 +56,8 @@ Being able to read a page does not prove that a book is buyable in a visitor's c
 Requires Python 3.11 or newer. No GPU is required.
 
 ```bash
-git clone https://github.com/yustein/aster-search-mcp.git
-cd aster-search-mcp
+git clone https://github.com/yustein/aster-fetch.git
+cd aster-fetch
 python3 -m venv .venv
 .venv/bin/python -m pip install -e .
 .venv/bin/aster-search fetch https://example.com
@@ -77,7 +77,7 @@ Set the executable to the absolute path in your checkout:
 {
   "mcpServers": {
     "aster-search": {
-      "command": "/absolute/path/aster-search-mcp/.venv/bin/aster-search",
+      "command": "/absolute/path/aster-fetch/.venv/bin/aster-search",
       "args": ["serve"]
     }
   }
@@ -116,7 +116,7 @@ an empty result set with an upstream failure is reported as incomplete.
 Alternatively set `ASTER_SEARCH_BRAVE_API_KEY` to your own key and select
 `--provider brave`. Set `ASTER_SEARCH_KEENABLE_ENABLED=1` to enable the free
 Keenable public API with `--provider keenable`. This sends search queries to
-Keenable with the application name `Aster Search and Retrieve`. Its documented keyless limit
+Keenable with the application name `Aster Fetch`. Its documented keyless limit
 is 1,000 requests per hour and 10 per second per endpoint and public IP.
 Results carry the source URL, provider-reported publication and acquisition times
 where available, and the time Aster ran the search. Fetch the source to verify

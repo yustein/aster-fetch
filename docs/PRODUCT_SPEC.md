@@ -1,4 +1,4 @@
-# Aster Search and Retrieve — product specification
+# Aster Fetch — product specification
 
 Design baseline: 28 November 2026. This document describes the intended product;
 the [roadmap](ROADMAP.md) separates implemented features from later work.
@@ -23,10 +23,11 @@ REST API is still a target, not an implemented endpoint set.
 
 ## Purpose
 
-Aster Search and Retrieve is a provider-independent, self-hosted search and web-access service
-for AI agents. It discovers sources, retrieves accessible content, converts it to
-AI-readable formats, and supports evidence-based questions. Amazon author and
-book intelligence is its first specialization.
+Aster Fetch is a provider-independent, self-hosted web retrieval service for AI
+agents. It retrieves accessible source pages, renders public dynamic content,
+and returns structured evidence with provenance and coverage. Agents can bring
+a source URL or use an optional discovery adapter to find one. Amazon author
+and book intelligence is its first specialization.
 
 Initial uses are reading public pages inaccessible to a client's built-in reader,
 discovering dynamic author catalogues, and maintaining international book lists.

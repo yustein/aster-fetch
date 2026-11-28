@@ -53,7 +53,7 @@ async def test_authenticated_http_initializes_and_rejects_unexpected_origin():
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://localhost") as client:
             response = await client.post("/mcp", headers=headers, json=payload)
             assert response.status_code == 200
-            assert response.json()["result"]["serverInfo"]["name"] == "Aster Search and Retrieve"
+            assert response.json()["result"]["serverInfo"]["name"] == "Aster Fetch"
             assert "mcp-session-id" not in response.headers
             response = await client.post("/mcp", headers={**headers, "Origin": "https://evil.example"}, json=payload)
             assert response.status_code == 403

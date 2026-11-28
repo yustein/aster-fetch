@@ -1,4 +1,4 @@
-# Aster Search contributor instructions
+# Aster Fetch contributor instructions
 
 Build a provider-independent, self-hosted MCP service. Keep retrieval, extraction,
 book-domain logic, analysis and delivery interfaces separate. Public requirements
