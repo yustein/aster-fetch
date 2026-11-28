@@ -1,13 +1,13 @@
-# Aster Search MCP
+# Aster Search and Retrieve MCP
 
 Self-hosted web search and AI-readable content extraction, with Amazon book and
 author intelligence. **Version 0.3.0 is a development release with experimental
 dynamic rendering, bounded author expansion, durable inventory and store suggestions.**
 
-Aster Search brings general web retrieval and specialist workflows into one MCP
+Aster Search and Retrieve brings general web retrieval and specialist workflows into one MCP
 server. The public core is MIT-licensed and runs without an Aster-hosted account.
 Direct page reads and offline analysis require no paid API key. Search uses your
-own SearXNG instance or Brave Search API credentials.
+own SearXNG instance, Brave Search API credentials or an optional Keenable adapter.
 
 ## What works in this version
 
@@ -19,7 +19,7 @@ own SearXNG instance or Brave Search API credentials.
 - Two operator-selected browser transports: a validated HTTP bridge, and native
   Chromium HTTPS through a DNS-pinned CONNECT proxy. The native author profile
   follows the observed All Books link and expands the fixed catalogue control.
-- Search-provider adapters for SearXNG and Brave, with domain filtering and
+- Search-provider adapters for SearXNG, Brave and Keenable, with domain filtering and
   deduplication. Search results explicitly remain unverified indexed snippets.
 - Amazon product metadata parsing: observed titles, descriptions, authors,
   editions, ASINs, valid ISBNs, formats, covers, offers, ratings and visible review
@@ -89,38 +89,51 @@ not put real keys in shared configuration or commit them to Git.
 
 ### Configure web search
 
-Choose one or both adapters. `auto` prefers configured SearXNG, then Brave. It
-does not automatically retry another paid provider after an error.
+To run general search independently of Keenable, configure a private SearXNG instance.
+The [example settings](docs/searxng-settings.example.yml) query FreeSerp's web index,
+Wiby, and the English and Turkish Wikipedia search APIs. Queries go to those upstreams.
+Configure a unique `SEARXNG_SECRET` in the SearXNG service environment, keep the
+listener private, and configure its exact URL in Aster. The sample uses port 8888.
+Follow the [SearXNG installation guide](https://docs.searxng.org/admin/installation.html)
+for your deployment method.
 
-```bash
-export ASTER_SEARCH_SEARXNG_URL=http://127.0.0.1:8080
-export ASTER_SEARCH_TRUSTED_SEARCH_ORIGINS=http://127.0.0.1:8080
-.venv/bin/aster-search search 'author bibliography' --site amazon.com
+For a standalone check in the same environment as the installed CLI:
+
+```sh
+export ASTER_SEARCH_SEARXNG_URL=http://127.0.0.1:8888
+export ASTER_SEARCH_TRUSTED_SEARCH_ORIGINS=http://127.0.0.1:8888
+export ASTER_SEARCH_DEFAULT_PROVIDER=searxng
+export ASTER_SEARCH_KEENABLE_ENABLED=0
+aster-search search "Which RFC specifies HTTP semantics?"
 ```
 
-Enable JSON responses in your SearXNG `settings.yml`:
+Check each candidate's `upstream_engines`, follow a returned URL with `fetch_page`,
+and verify the claim against the retrieved source. Preserve Wiby's attribution link
+when displaying its results. A failed upstream is reported in `unresponsive_engines`;
+an empty result set with an upstream failure is reported as incomplete.
 
-```yaml
-search:
-  formats:
-    - html
-    - json
-```
 
 Alternatively set `ASTER_SEARCH_BRAVE_API_KEY` to your own key and select
 `--provider brave`. Set `ASTER_SEARCH_KEENABLE_ENABLED=1` to enable the free
 Keenable public API with `--provider keenable`. This sends search queries to
-Keenable with the application name `Aster Search`. Its documented keyless limit
+Keenable with the application name `Aster Search and Retrieve`. Its documented keyless limit
 is 1,000 requests per hour and 10 per second per endpoint and public IP.
 Results carry the source URL, provider-reported publication and acquisition times
 where available, and the time Aster ran the search. Fetch the source to verify
 current page content. See the [Keenable keyless API guide](https://docs.keenable.ai/guides/keyless-access).
 
-When several providers are enabled, `auto` prefers SearXNG, then Brave, then
-Keenable. Select a provider explicitly to override that order. An unconfigured
-server returns `not_configured`, never fabricated results. The trusted-origins
-setting applies only to your configured search service; it never opens private
-network access through `fetch_page`.
+With no provider pins, `auto` chooses configured SearXNG, Brave, then Keenable.
+Pin general discovery with `ASTER_SEARCH_DEFAULT_PROVIDER=searxng`. Operators can
+also set `ASTER_SEARCH_AMAZON_PROVIDER=keenable` and enable Keenable for Amazon
+marketplace requests. Set `site` to a supported store such as `amazon.com.tr` to
+restrict the results. Use `intent=amazon_marketplace` (CLI `--intent amazon_marketplace`)
+for shopping, author storefronts or monitoring when the query or site does not
+identify the marketplace. Use `intent=general` for ambiguous topics such as the
+Amazon river. An explicit provider overrides the pin for comparisons. An
+unavailable pin returns `not_configured` and the request does not try a different
+provider on failure. `ASTER_SEARCH_KEENABLE_ENABLED=0` prevents even explicit
+Keenable searches. The trusted origin is available only to the configured search
+adapter. Page retrieval continues to enforce its public-destination checks.
 
 ### Dynamic rendering and author traversal
 

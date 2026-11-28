@@ -1,4 +1,4 @@
-# Aster Search — product specification
+# Aster Search and Retrieve — product specification
 
 Design baseline: 28 November 2026. This document describes the intended product;
 the [roadmap](ROADMAP.md) separates implemented features from later work.
@@ -23,7 +23,7 @@ REST API is still a target, not an implemented endpoint set.
 
 ## Purpose
 
-Aster Search is a provider-independent, self-hosted search and web-access service
+Aster Search and Retrieve is a provider-independent, self-hosted search and web-access service
 for AI agents. It discovers sources, retrieves accessible content, converts it to
 AI-readable formats, and supports evidence-based questions. Amazon author and
 book intelligence is its first specialization.

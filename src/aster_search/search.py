@@ -9,11 +9,45 @@ from urllib.parse import urlencode
 
 import httpx
 
+from . import DISPLAY_NAME
+from .books import _marketplace
 from .retrieval import RetrievalError, request_bytes, utc_now
 from .security import URLRejected, parse_http_url, url_origin
 
 BRAVE_ENDPOINT = "https://api.search.brave.com/res/v1/web/search"
 KEENABLE_ENDPOINT = "https://api.keenable.ai/v1/search/public"
+SEARXNG_UPSTREAM_LINKS = {"wiby": "https://wiby.me/", "freeserp": "https://freeserp.ai/"}
+PROVIDERS = ("auto", "searxng", "brave", "keenable")
+# Qualify with a real store hostname or retail wording; "Amazon" alone is ambiguous.
+_STORE_TOKEN = re.compile(r"(?:site:|https?://)?([a-z0-9.-]+)(?:[/?#].*)?", re.I)
+_MARKETPLACE_PHRASE = re.compile(
+    r"\bamazon\s+(?:marketplace|storefront|author (?:page|store)|shopping|listings?|"
+    r"books?|deals?|prices?|products?|kindle|paperbacks?|türkiye|turkey|canada|japan|"
+    r"germany|france|italy|spain|uk|usa?|united kingdom)\b"
+    r"|\bamazon['’](?:da|de|dan|den|daki|deki)\b"
+    r"|\bon amazon(?=\s+(?:in|for|today)\b|\s*[.?!,;]?\s*$)",
+    re.I,
+)
+
+
+def routing_preferences() -> dict[str, str]:
+    """Expose only known provider names. Invalid pins fail closed without leaking env values."""
+    general = os.environ.get("ASTER_SEARCH_DEFAULT_PROVIDER", "").strip() or "auto"
+    amazon = os.environ.get("ASTER_SEARCH_AMAZON_PROVIDER", "").strip() or general
+    return {
+        "general": general if general in PROVIDERS else "invalid",
+        "amazon_marketplace": amazon if amazon in PROVIDERS else "invalid",
+    }
+
+
+def _is_marketplace_query(query: str, site: str | None) -> bool:
+    if site is not None:
+        return _marketplace(site) is not None
+    for word in query.split():
+        match = _STORE_TOKEN.fullmatch(word.strip("()[]{}<>\"'.,!?;"))
+        if match and _marketplace(match[1]):
+            return True
+    return _MARKETPLACE_PHRASE.search(query) is not None
 
 
 def keenable_enabled() -> bool:
@@ -33,6 +67,15 @@ def _site_domain(site: str | None) -> str | None:
 def _trusted_search_origins() -> frozenset[str]:
     values = os.environ.get("ASTER_SEARCH_TRUSTED_SEARCH_ORIGINS", "")
     return frozenset(url_origin(value.strip()) for value in values.split(",") if value.strip())
+
+
+def _upstream_names(values: list) -> list[str]:
+    """Return bounded SearXNG engine labels, without returning upstream error bodies."""
+    names = [
+        name for name in values[:64]
+        if isinstance(name, str) and re.fullmatch(r"[\w][\w .()+/-]{0,63}", name)
+    ]
+    return list(dict.fromkeys(names))
 
 
 def _result_url(value: object, site: str | None) -> str | None:
@@ -57,7 +100,8 @@ def _plain_snippet(value: object) -> str:
 
 
 async def search_web(
-    query: str, max_results: int = 10, provider: str = "auto", site: str | None = None
+    query: str, max_results: int = 10, provider: str = "auto", site: str | None = None,
+    intent: str = "auto",
 ) -> dict:
     """Query an operator-configured SearXNG, Brave Search or Keenable provider.
 
@@ -86,7 +130,9 @@ async def search_web(
             or not 1 <= max_results <= 20
         ):
             raise ValueError("max_results must be an integer between 1 and 20")
-        if provider not in {"auto", "searxng", "brave", "keenable"}:
+        if intent not in ("auto", "general", "amazon_marketplace"):
+            raise ValueError("intent must be auto, general or amazon_marketplace")
+        if provider not in PROVIDERS:
             raise ValueError("provider must be auto, searxng, brave or keenable")
         site = _site_domain(site)
     except ValueError as exc:
@@ -95,8 +141,14 @@ async def search_web(
     searxng = os.environ.get("ASTER_SEARCH_SEARXNG_URL", "").strip()
     brave_key = os.environ.get("ASTER_SEARCH_BRAVE_API_KEY", "").strip()
     configured = {"searxng": bool(searxng), "brave": bool(brave_key), "keenable": keenable_enabled()}
-    selected = provider
-    if provider == "auto":
+    if intent == "auto":
+        intent = "amazon_marketplace" if _is_marketplace_query(query, site) else "general"
+    result["intent"] = intent
+    selected = routing_preferences()[intent] if provider == "auto" else provider
+    if selected == "invalid":
+        result.update(error_code="invalid_provider_configuration", error="Invalid search provider preference.")
+        return result
+    if selected == "auto":
         selected = next((name for name, enabled in configured.items() if enabled), "auto")
     result["provider"] = selected
     if not configured.get(selected):
@@ -136,7 +188,7 @@ async def search_web(
             if site:
                 params["site"] = site
             url = KEENABLE_ENDPOINT + "?" + urlencode(params)
-            headers["X-Keenable-Title"] = "Aster Search"
+            headers["X-Keenable-Title"] = DISPLAY_NAME
         else:
             url = BRAVE_ENDPOINT + "?" + urlencode({"q": full_query, "count": max_results})
             headers["X-Subscription-Token"] = brave_key
@@ -198,16 +250,40 @@ async def search_web(
                     "content_live_verified": False,
                 }
             )
+            if selected == "searxng":
+                upstreams = item.get("engines")
+                names = _upstream_names([item.get("engine")] + (
+                    upstreams[:64] if isinstance(upstreams, list) else []
+                ))
+                normalized[-1]["upstream_engines"] = names
+                # Keep source credits alongside the results, including when a client
+                # selects one result from the response.
+                normalized[-1]["upstream_links"] = {
+                    name: SEARXNG_UPSTREAM_LINKS[name.lower()]
+                    for name in names if name.lower() in SEARXNG_UPSTREAM_LINKS
+                }
             if selected == "keenable":
                 # The provider's crawl time is independent of the publication and query times.
                 normalized[-1]["acquired_at"] = str(item.get("acquired_at") or "")[:100] or None
             if len(normalized) >= max_results:
                 break
         result.update(status="ok", results=normalized, returned_count=len(normalized), site=site)
-        if data.get("unresponsive_engines"):
+        failures = data.get("unresponsive_engines")
+        if selected == "searxng" and isinstance(failures, list) and failures:
+            labels = [
+                failure[0] if isinstance(failure, list) and failure else failure
+                for failure in failures[:64]
+            ]
+            result["unresponsive_engines"] = _upstream_names(labels)
             result["warnings"].append(
                 "One or more upstream search engines did not respond; coverage may be reduced."
             )
+            if not normalized:
+                result.update(
+                    status="error",
+                    error_code="provider_incomplete_results",
+                    error="No usable results were returned and at least one search engine failed.",
+                )
         return result
     except URLRejected as exc:
         result.update(error_code=exc.code, error=str(exc))

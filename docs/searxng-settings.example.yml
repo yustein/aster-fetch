@@ -1,0 +1,99 @@
+# Private, single-operator search. Configure the actual listener in your service manager.
+use_default_settings:
+  engines:
+    keep_only: [wiby]
+general:
+  instance_name: "Aster Search and Retrieve"
+  debug: false
+  enable_metrics: false
+search:
+  formats: [json, html]
+  autocomplete: ""
+  safe_search: 1
+  default_lang: "en"
+server:
+  port: 8888
+  bind_address: "127.0.0.1"
+  # Supply the unique SEARXNG_SECRET through the service environment.
+  public_instance: false
+  limiter: false
+  image_proxy: false
+outgoing:
+  request_timeout: 4.0
+  max_request_timeout: 9.0
+  pool_connections: 12
+  useragent_suffix: "(https://github.com/yustein/aster-search-mcp)"
+engines:
+  - name: freeserp
+    engine: json_engine
+    shortcut: fsweb
+    categories: [general]
+    search_url: "https://freeserp.ai/api.php?index=web&size=8&q={query}"
+    paging: false
+    results_query: results
+    url_query: url
+    title_query: title
+    content_query: snippet
+    timeout: 8.0
+    weight: 1.6
+    headers: &agent_headers
+      User-Agent: "AsterSearchAndRetrieve/0.3 (+https://github.com/yustein/aster-search-mcp)"
+      Accept: "application/json"
+    about:
+      website: "https://freeserp.ai/"
+      official_api_documentation: "https://freeserp.ai/serp-scraper-api"
+      use_official_api: true
+      require_api_key: false
+  - name: wiby
+    disabled: false
+    weight: 1.1
+    headers: *agent_headers
+  - name: wikipedia en
+    engine: json_engine
+    shortcut: aew
+    categories: [general]
+    search_url: "https://en.wikipedia.org/w/rest.php/v1/search/page?q={query}&limit=4"
+    paging: false
+    results_query: pages
+    url_query: key
+    url_prefix: "https://en.wikipedia.org/wiki/"
+    title_query: title
+    content_query: excerpt
+    content_html_to_text: true
+    weight: 0.65
+    headers: *agent_headers
+    about:
+      website: "https://en.wikipedia.org/"
+      use_official_api: true
+      require_api_key: false
+  - name: wikipedia tr
+    engine: json_engine
+    shortcut: atw
+    categories: [general]
+    search_url: "https://tr.wikipedia.org/w/rest.php/v1/search/page?q={query}&limit=3"
+    paging: false
+    results_query: pages
+    url_query: key
+    url_prefix: "https://tr.wikipedia.org/wiki/"
+    title_query: title
+    content_query: excerpt
+    content_html_to_text: true
+    weight: 0.4
+    headers: *agent_headers
+    about:
+      website: "https://tr.wikipedia.org/"
+      use_official_api: true
+      require_api_key: false
+plugins:
+  searx.plugins.ahmia_filter.SXNGPlugin:
+    active: false
+  searx.plugins.hash_plugin.SXNGPlugin:
+    active: false
+  searx.plugins.self_info.SXNGPlugin:
+    active: false
+  searx.plugins.calculator.SXNGPlugin:
+    active: false
+  searx.plugins.unit_converter.SXNGPlugin:
+    active: false
+  searx.plugins.time_zone.SXNGPlugin:
+    active: false

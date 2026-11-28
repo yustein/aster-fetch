@@ -9,7 +9,7 @@ import logging
 import sys
 from pathlib import Path
 
-from . import __version__
+from . import DISPLAY_NAME, __version__
 
 
 def _local_path(value: str) -> Path:
@@ -239,7 +239,7 @@ def main() -> None:
     # HTTPX logs full query URLs at INFO; debug transport traces can include private headers.
     for logger_name in ("httpx", "httpcore"):
         logging.getLogger(logger_name).setLevel(logging.WARNING)
-    parser = argparse.ArgumentParser(description="Aster Search self-hosted MCP")
+    parser = argparse.ArgumentParser(description=f"{DISPLAY_NAME} self-hosted MCP")
     parser.add_argument("--version", action="version", version=__version__)
     commands = parser.add_subparsers(dest="command")
     serve = commands.add_parser("serve", help="Run the MCP server (default: stdio)")
@@ -307,6 +307,7 @@ def main() -> None:
     search_cmd.add_argument("query")
     search_cmd.add_argument("--provider", choices=("auto", "searxng", "brave", "keenable"), default="auto")
     search_cmd.add_argument("--site")
+    search_cmd.add_argument("--intent", choices=("auto", "general", "amazon_marketplace"), default="auto")
     search_cmd.add_argument("--max-results", type=int, default=10)
     args = parser.parse_args()
     if args.command == "catalogue" and args.export_directory and not args.checkpoint:
@@ -363,7 +364,7 @@ def main() -> None:
     else:
         from .search import search_web
 
-        result = asyncio.run(search_web(args.query, args.max_results, args.provider, args.site))
+        result = asyncio.run(search_web(args.query, args.max_results, args.provider, args.site, args.intent))
     print(json.dumps(result, ensure_ascii=False, indent=2))
     if result.get("status") == "partial":
         sys.exit(2)

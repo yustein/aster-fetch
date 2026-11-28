@@ -16,7 +16,7 @@ async def test_stdio_initialize_list_and_call():
     async with stdio_client(params) as (read, write):
         async with ClientSession(read, write) as session:
             initialized = await session.initialize()
-            assert initialized.serverInfo.name == "Aster Search"
+            assert initialized.serverInfo.name == "Aster Search and Retrieve"
             tools = await session.list_tools()
             names = {tool.name for tool in tools.tools}
             assert names == {

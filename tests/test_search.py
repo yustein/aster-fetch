@@ -18,6 +18,8 @@ def clean_provider_environment(monkeypatch):
         "ASTER_SEARCH_BRAVE_API_KEY",
         "ASTER_SEARCH_TRUSTED_SEARCH_ORIGINS",
         "ASTER_SEARCH_KEENABLE_ENABLED",
+        "ASTER_SEARCH_DEFAULT_PROVIDER",
+        "ASTER_SEARCH_AMAZON_PROVIDER",
     ]:
         monkeypatch.delenv(name, raising=False)
 
@@ -39,6 +41,74 @@ async def test_unconfigured_is_honest_and_does_not_access_network(monkeypatch):
     result = await search.search_web("some books")
     assert result["status"] == "not_configured"
     assert result["results"] == []
+    request.assert_not_awaited()
+
+
+@pytest.mark.parametrize(("query", "site", "intent", "expected"), [
+    ("how does RFC 9110 define GET?", None, "auto", "searxng"),
+    ("hydrology of the Amazon rainforest", None, "auto", "searxng"),
+    ("Amazon Web Services reference", None, "auto", "searxng"),
+    ("reviews on amazon.com.other.example", None, "auto", "searxng"),
+    ("site:developer.amazon.com search API", None, "auto", "searxng"),
+    ("alternative books -site:amazon.com", None, "auto", "searxng"),
+    ("read Amazon books news", "news.example", "auto", "searxng"),
+    ("Amazon Türkiye shopping", None, "auto", "keenable"),
+    ("coffee machine price on Amazon in Türkiye", None, "auto", "keenable"),
+    ("Amazon’da kahve makinesi fiyatları", None, "auto", "keenable"),
+    ("Amazon books by an author", None, "auto", "keenable"),
+    ("Find site:www.amazon.com.tr deals", None, "auto", "keenable"),
+    ("compare https://www.amazon.co.jp/dp/example", None, "auto", "keenable"),
+    ("author bibliography", "www.amazon.com.be", "auto", "keenable"),
+    ("sellers in Turkey", None, "amazon_marketplace", "keenable"),
+    ("Amazon marketplace economics in the news", None, "general", "searxng"),
+])
+async def test_pinned_routing(monkeypatch, query, site, intent, expected):
+    monkeypatch.setenv("ASTER_SEARCH_SEARXNG_URL", "https://search.example")
+    monkeypatch.setenv("ASTER_SEARCH_KEENABLE_ENABLED", "1")
+    monkeypatch.setenv("ASTER_SEARCH_DEFAULT_PROVIDER", "searxng")
+    monkeypatch.setenv("ASTER_SEARCH_AMAZON_PROVIDER", "keenable")
+    request = AsyncMock(return_value=response({"results": []}))
+    monkeypatch.setattr(search, "request_bytes", request)
+    result = await search.search_web(query, site=site, intent=intent)
+    assert result["status"] == "ok" and result["provider"] == expected
+    assert result["intent"] == ("general" if expected == "searxng" else "amazon_marketplace")
+    host = "search.example" if expected == "searxng" else "api.keenable.ai"
+    assert urlsplit(request.call_args.args[0]).hostname == host
+    request.assert_awaited_once()
+
+
+async def test_missing_preferred_provider_fails_closed(monkeypatch):
+    monkeypatch.setenv("ASTER_SEARCH_KEENABLE_ENABLED", "1")
+    monkeypatch.setenv("ASTER_SEARCH_DEFAULT_PROVIDER", "searxng")
+    monkeypatch.setenv("ASTER_SEARCH_AMAZON_PROVIDER", "keenable")
+    request = AsyncMock()
+    monkeypatch.setattr(search, "request_bytes", request)
+    assert (await search.search_web("RFC 9110"))["status"] == "not_configured"
+    monkeypatch.setenv("ASTER_SEARCH_SEARXNG_URL", "https://search.example")
+    monkeypatch.setenv("ASTER_SEARCH_KEENABLE_ENABLED", "0")
+    assert (await search.search_web("Amazon deals"))["status"] == "not_configured"
+    assert (await search.search_web("book", provider="keenable"))["status"] == "not_configured"
+    request.assert_not_awaited()
+
+
+async def test_explicit_independent_provider_can_run_amazon_benchmark(monkeypatch):
+    monkeypatch.setenv("ASTER_SEARCH_SEARXNG_URL", "https://search.example")
+    monkeypatch.setenv("ASTER_SEARCH_AMAZON_PROVIDER", "keenable")
+    monkeypatch.setenv("ASTER_SEARCH_KEENABLE_ENABLED", "0")
+    request = AsyncMock(return_value=response({"results": []}))
+    monkeypatch.setattr(search, "request_bytes", request)
+    result = await search.search_web("book", provider="searxng", site="amazon.com.tr")
+    assert result["status"] == "ok" and result["provider"] == "searxng"
+    assert urlsplit(request.call_args.args[0]).hostname == "search.example"
+
+
+async def test_invalid_pin_does_not_disclose_environment_or_contact_provider(monkeypatch):
+    monkeypatch.setenv("ASTER_SEARCH_DEFAULT_PROVIDER", "invalid-private-value")
+    request = AsyncMock()
+    monkeypatch.setattr(search, "request_bytes", request)
+    result = await search.search_web("rfc")
+    assert result["error_code"] == "invalid_provider_configuration"
+    assert "invalid-private-value" not in str((result, search.routing_preferences()))
     request.assert_not_awaited()
 
 
@@ -174,7 +244,7 @@ async def test_keenable_uses_public_api_and_preserves_provenance(monkeypatch):
         "snippet_max_length": ["2000"], "disable_cards": ["true"],
     }
     assert request.call_args.kwargs["headers"] == {
-        "Accept": "application/json", "X-Keenable-Title": "Aster Search"
+        "Accept": "application/json", "X-Keenable-Title": "Aster Search and Retrieve"
     }
     assert request.call_args.kwargs["trusted_origins"] == frozenset()
     assert request.call_args.kwargs["allow_redirects"] is False
