@@ -1,0 +1,48 @@
+[build-system]
+requires = ["hatchling>=1.27,<2"]
+build-backend = "hatchling.build"
+
+[project]
+name = "aster-search-mcp"
+version = "0.1.0"
+description = "Self-hosted MCP web search, evidence-aware page extraction and author analytics"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+authors = [{name = "Tony Yustein"}]
+keywords = ["mcp", "search", "markdown", "amazon", "books", "self-hosted"]
+dependencies = [
+  "mcp>=1.30,<2",
+  "httpx>=0.28,<1",
+  "beautifulsoup4>=4.13,<5",
+  "trafilatura>=2.4,<3",
+  "pydantic>=2.11,<3",
+  "uvicorn>=0.31,<1",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8,<10", "pytest-asyncio>=1,<2", "respx>=0.22,<1", "ruff>=0.14,<1", "build>=1,<2"]
+
+[project.scripts]
+aster-search = "aster_search.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/yustein/aster-search-mcp"
+Repository = "https://github.com/yustein/aster-search-mcp"
+Issues = "https://github.com/yustein/aster-search-mcp/issues"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/aster_search"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+pythonpath = ["src"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "UP", "B"]
