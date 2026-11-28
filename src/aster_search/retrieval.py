@@ -6,7 +6,7 @@ import asyncio
 import hashlib
 import re
 import zlib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from urllib.parse import urljoin
 
@@ -36,6 +36,7 @@ class Download:
     content_type: str
     encoding: str
     redirect_count: int
+    headers: dict[str, str] = field(default_factory=dict)
 
 
 def utc_now() -> str:
@@ -99,6 +100,8 @@ async def request_bytes(
     max_bytes: int = MAX_DOWNLOAD_BYTES,
     trusted_origins: frozenset[str] = frozenset(),
     allow_redirects: bool = True,
+    method: str = "GET",
+    allowed_hosts: frozenset[str] | None = None,
 ) -> Download:
     """Internal request primitive. Extra headers and origins are operator inputs.
 
@@ -107,6 +110,8 @@ async def request_bytes(
     variables, browser cookies and automatic redirects are deliberately disabled.
     """
     current = str(parse_http_url(url))
+    if method not in {"GET", "HEAD"}:
+        raise RetrievalError("method_denied", "Only GET and HEAD retrieval are supported.")
     extra_headers = headers or {}
     async with asyncio.timeout(REQUEST_DEADLINE_SECONDS):
         async with httpx.AsyncClient(
@@ -116,6 +121,10 @@ async def request_bytes(
             limits=httpx.Limits(max_connections=4, max_keepalive_connections=0),
         ) as client:
             for redirect_count in range(MAX_REDIRECTS + 1):
+                if allowed_hosts is not None and parse_http_url(current).host not in allowed_hosts:
+                    raise URLRejected(
+                        "host_not_allowed", "The destination is outside the permitted hosts."
+                    )
                 target = await validate_target(current, trusted_origins=trusted_origins)
                 request_headers = {
                     "User-Agent": USER_AGENT,
@@ -126,7 +135,7 @@ async def request_bytes(
                 }
                 client.cookies.clear()
                 async with client.stream(
-                    "GET",
+                    method,
                     target.connect_url,
                     headers=request_headers,
                     extensions={"sni_hostname": target.url.host},
@@ -155,13 +164,19 @@ async def request_bytes(
                             )
                         current = next_url
                         continue
-                    body = await _bounded_body(response, max_bytes)
+                    body = b"" if method == "HEAD" else await _bounded_body(response, max_bytes)
                     content_type = (
                         response.headers.get("content-type", "").split(";", 1)[0].lower().strip()
                     )
                     encoding = response.encoding or "utf-8"
                     return Download(
-                        current, response.status_code, body, content_type, encoding, redirect_count
+                        current,
+                        response.status_code,
+                        body,
+                        content_type,
+                        encoding,
+                        redirect_count,
+                        dict(response.headers),
                     )
     raise RetrievalError("retrieval_failed", "The request did not return a document.")
 
@@ -212,11 +227,11 @@ def _envelope(url: str) -> dict:
     }
 
 
-async def fetch_document(url: str) -> dict:
+async def fetch_document(url: str, *, allowed_hosts: frozenset[str] | None = None) -> dict:
     """Return bounded raw HTML/text for domain adapters; never executes scripts."""
     result = _envelope(url)
     try:
-        download = await request_bytes(url)
+        download = await request_bytes(url, allowed_hosts=allowed_hosts)
         result.update(
             {
                 "final_url": download.url,

@@ -16,6 +16,16 @@ unverified planning inputs.
 | Support international purchasing options. | Match each format and marketplace; offer a reader-controlled store selector. |
 | Answer comparative questions such as “most popular book.” | State the metric and scope and disclose missing evidence. |
 | Create independently distributable specialized skills. | Keep workflows portable and commercial packaging separate from the core. |
+| Do not use GitHub Actions. | Run verification directly on development machines; keep the public repository free of Actions workflows. |
+
+## Dynamic retrieval iteration
+
+The 0.2 development line adds an optional Chromium worker and bounded catalogue
+traversal. Native HTTP remains the default. Browser execution requires an explicit
+operator opt-in and is not a transparent workaround after an access denial.
+Record the observed stop reason, unsupported network requests and traversal budgets.
+Preserve candidate and confirmed author attribution as separate states, and report
+reference-list coverage without equating it to an exhaustive bibliography.
 
 ## Engineering choices for the first iteration
 

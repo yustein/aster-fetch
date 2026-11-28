@@ -2,7 +2,7 @@
 
 ## Supported development release
 
-0.1.x is an early development series. It is not a hardened multi-tenant hosted
+0.2.x is an early development series. It is not a hardened multi-tenant hosted
 service. The MCP SDK dependency requires patched 1.30.0 or newer in the 1.x line.
 HTTP is stateless to avoid accumulating per-client sessions.
 
@@ -20,6 +20,26 @@ HTTP is stateless to avoid accumulating per-client sessions.
 - Supplied HTML is parsed as data and JavaScript is not executed.
 - Pages returned to an agent are labeled untrusted. They can still contain prompt
   injection; the caller must separate source text from its own instructions.
+
+## Optional browser execution
+
+Browser rendering is experimental and disabled by default. It is intended for an
+operator-controlled single-user deployment. A fresh worker process and browser
+context execute public page JavaScript; this is a different trust boundary from
+the pure supplied-HTML parser. The Chromium sandbox must remain enabled.
+
+HTTP bytes are supplied through the validated, DNS-pinned Python reader. The
+initial page's redirects are validated before navigation. Later redirect responses
+are denied rather than handed to Chromium to follow without another route check.
+Service workers, sockets, non-read requests, downloads and popups are restricted.
+The worker does not inherit provider tokens or existing browser cookies.
+
+Application routing, a rejecting proxy and Chromium settings are defense in depth,
+not a claim of operating-system egress isolation or immunity to browser exploits.
+Use external network and resource isolation before exposing browser rendering to
+untrusted tenants or hostile workloads. Do not disable the Chromium sandbox to
+make a failing installation appear functional. See
+[browser operation](docs/BROWSER_AND_CATALOGUE.md) for limitations and controls.
 
 ## Operator responsibilities and limitations
 

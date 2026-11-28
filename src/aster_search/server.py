@@ -13,7 +13,8 @@ from mcp.types import ToolAnnotations
 from pydantic import Field
 from starlette.responses import JSONResponse
 
-from . import __version__, books, extraction, retrieval, search
+from . import __version__, books, browser, catalogue, extraction, retrieval, search
+from .security import parse_http_url
 
 READ_ONLY = ToolAnnotations(
     readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=True
@@ -64,6 +65,7 @@ def create_server(host: str = "127.0.0.1", port: int = 8787) -> FastMCP:
     @mcp.tool(annotations=LOCAL_ONLY)
     def capabilities() -> dict[str, Any]:
         """Report actual capabilities and configuration without disclosing keys or endpoints."""
+        browser_status = browser.browser_capabilities()
         return {
             "name": "Aster Search",
             "version": __version__,
@@ -72,12 +74,20 @@ def create_server(host: str = "127.0.0.1", port: int = 8787) -> FastMCP:
                 "brave": bool(os.environ.get("ASTER_SEARCH_BRAVE_API_KEY")),
             },
             "retrieval": ["native_http", "markdown", "text", "structured_json", "batch"],
-            "books": ["visible_metadata", "loaded_catalogue_links", "isbn_validation", "ranking"],
-            "dynamic_browser_rendering": False,
+            "books": [
+                "visible_metadata", "loaded_catalogue_links", "bounded_catalogue_traversal",
+                "reference_coverage", "isbn_validation", "ranking",
+            ],
+            "browser": browser_status,
+            "dynamic_browser_rendering": bool(
+                browser_status["enabled"] and browser_status["available"]
+            ),
             "complete_author_catalogue": False,
             "marketplace_availability_verification": False,
             "private_sales_integration": False,
-            "warnings": ["Pre-release foundation: no universal website-access guarantee."],
+            "warnings": [
+                "Development release: no universal website-access or catalogue-completeness guarantee."
+            ],
         }
 
     @mcp.tool(annotations=READ_ONLY)
@@ -96,6 +106,21 @@ def create_server(host: str = "127.0.0.1", port: int = 8787) -> FastMCP:
     ) -> dict[str, Any]:
         """Fetch a public URL live and return content, provenance and completeness limits."""
         return await retrieval.fetch_page(url, output_format, max_chars)
+
+    @mcp.tool(annotations=READ_ONLY)
+    async def render_page(
+        url: Url,
+        output_format: Literal["markdown", "text"] = "markdown",
+        max_chars: Chars = 20_000,
+        max_scrolls: Annotated[int, Field(ge=0, le=10)] = 4,
+        wait_ms: Annotated[int, Field(ge=100, le=2000)] = 500,
+        timeout_seconds: Annotated[int, Field(ge=5, le=60)] = 35,
+    ) -> dict[str, Any]:
+        """Render public JavaScript content in an explicitly enabled browser worker; report limits."""
+        return await browser.render_page(
+            url, output_format, max_chars, max_scrolls=max_scrolls,
+            wait_ms=wait_ms, timeout_seconds=timeout_seconds,
+        )
 
     @mcp.tool(annotations=READ_ONLY)
     async def fetch_batch(
@@ -128,32 +153,102 @@ def create_server(host: str = "127.0.0.1", port: int = 8787) -> FastMCP:
         return result
 
     @mcp.tool(annotations=READ_ONLY)
-    async def get_book_metadata(url: Url) -> dict[str, Any]:
+    async def get_book_metadata(
+        url: Url, mode: Literal["http", "browser"] = "http",
+    ) -> dict[str, Any]:
         """Fetch one Amazon listing and parse visible identifiers, descriptions, ratings and reviews."""
         # Validate the domain before any request, not after fetching an unrelated site.
         discovery = books.discover_book_links("", url)
         if discovery.get("status") == "error":
             return discovery
-        document = await retrieval.fetch_document(url)
+        requested_product = books._product_url(url)
+        if requested_product is None:
+            return {"status": "error", "error_code": "unsupported_product_url",
+                    "error": "Use an Amazon product URL containing an observed ASIN."}
+        fetcher = browser.render_document if mode == "browser" else retrieval.fetch_document
+        market = discovery["marketplace"]
+        document = await fetcher(
+            url, allowed_hosts=frozenset({market, f"www.{market}", parse_http_url(url).host})
+        )
         if document["status"] != "ok":
             return document
+        observed_product = books._product_url(document["final_url"])
+        if (
+            observed_product is None
+            or observed_product["asin"] != requested_product["asin"]
+            or observed_product["marketplace"] != requested_product["marketplace"]
+        ):
+            return {
+                "status": "error", "error_code": "redirect_identity_mismatch",
+                "error": "The final URL does not identify the requested listing; no metadata was attributed to it.",
+                "source_url": url, "final_url": document["final_url"],
+                "requested_asin": requested_product["asin"],
+                "observed_asin": observed_product["asin"] if observed_product else None,
+                "retrieval": {k: v for k, v in document.items() if k != "html"},
+            }
         result = books.extract_book_metadata(document["html"], document["final_url"])
         result["retrieval"] = {k: v for k, v in document.items() if k != "html"}
         result["observed_at"] = document["retrieved_at"]
         return result
 
     @mcp.tool(annotations=READ_ONLY)
-    async def discover_author_books(url: Url) -> dict[str, Any]:
+    async def discover_author_books(
+        url: Url, mode: Literal["http", "browser"] = "http",
+    ) -> dict[str, Any]:
         """Read book links loaded in one Amazon author/catalogue page; never claim all books."""
         validation = books.discover_book_links("", url)
         if validation.get("status") == "error":
             return validation
-        document = await retrieval.fetch_document(url)
+        fetcher = browser.render_document if mode == "browser" else retrieval.fetch_document
+        market = validation["marketplace"]
+        document = await fetcher(
+            url, allowed_hosts=frozenset({market, f"www.{market}", parse_http_url(url).host})
+        )
         if document["status"] != "ok":
             return document
         result = books.discover_book_links(document["html"], document["final_url"])
+        if result.get("status") == "ok" and mode == "browser":
+            seen = {(item["marketplace"], item["asin"]) for item in result["items"]}
+            added = 0
+            for link in document.get("traversal", {}).get("observed_links", [])[:500]:
+                if not isinstance(link, dict):
+                    continue
+                product = books._product_url(link.get("url"))
+                if not product or (product["marketplace"], product["asin"]) in seen:
+                    continue
+                result["items"].append({
+                    **product, "title": str(link.get("text", ""))[:1000],
+                    "author_match": "unverified", "discovery_basis": "observed_browser_link",
+                })
+                seen.add((product["marketplace"], product["asin"]))
+                added += 1
+            result["cumulative_browser_candidates_added"] = added
+            result["completeness"]["discovered_count"] = len(result["items"])
+            if result["items"]:
+                result["completeness"]["status"] = "partial"
         result["retrieval"] = {k: v for k, v in document.items() if k != "html"}
         return result
+
+    @mcp.tool(annotations=READ_ONLY)
+    async def crawl_author_catalogue(
+        url: Url,
+        mode: Literal["http", "browser"] = "http",
+        max_pages: Annotated[int, Field(ge=1, le=20)] = 5,
+        max_books: Annotated[int, Field(ge=1, le=200)] = 100,
+        include_metadata: bool = False,
+        max_scrolls: Annotated[int, Field(ge=0, le=10)] = 4,
+        timeout_seconds: Annotated[int, Field(ge=5, le=300)] = 120,
+        expected_asins: Annotated[
+            list[Annotated[str, Field(pattern=r"^[A-Za-z0-9]{10}$")]],
+            Field(min_length=1, max_length=200)
+        ] | None = None,
+    ) -> dict[str, Any]:
+        """Traverse observed same-author pages with budgets, attribution evidence and reference coverage."""
+        return await catalogue.crawl_author_catalogue(
+            url, mode=mode, max_pages=max_pages, max_books=max_books,
+            include_metadata=include_metadata, max_scrolls=max_scrolls,
+            timeout_seconds=timeout_seconds, expected_asins=expected_asins,
+        )
 
     @mcp.tool(annotations=LOCAL_ONLY)
     def parse_book_metadata(html: Html, source_url: Url) -> dict[str, Any]:

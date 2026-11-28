@@ -19,3 +19,7 @@ and decisions are in docs/PRODUCT_SPEC.md and docs/DECISIONS.md.
 - Document implemented behavior separately from planned capabilities.
 - Use Python 3.11+ and the declared dependency bounds. Run pytest and ruff before
   publishing changes. Do not add dependencies or services without a concrete need.
+- Do not add GitHub Actions workflows. Verify directly in the development
+  environment or on the operator's own machines; use scripts/verify.py for the
+  repeatable local check. Tests remain offline; isolated builds may retrieve their
+  declared build dependencies.

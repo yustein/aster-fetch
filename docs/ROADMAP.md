@@ -26,13 +26,24 @@ This milestone does **not** deliver full dynamic catalogue traversal, unrestrict
 Amazon access, private KDP ingestion, complete author rankings, website changes,
 scheduled monitoring or commercial marketplace publication.
 
-## 0.2 — Dynamic access and catalogue traversal
+## 0.2 — Bounded rendering and catalogue traversal
 
-Add isolated browser workers, rendering, expandable descriptions, format
-selectors, pagination and bounded scrolling. Validate every outbound browser
-request, including redirects and subresources. Record traversal evidence and
-stop reasons; support an explicit approved provider fallback. Compare extraction
-with a small authorized reference catalogue before claiming coverage.
+Implemented in the development line: an opt-in Linux Chromium worker, controlled
+HTTP request fulfillment, bounded scrolling and cumulative observed links;
+same-author observed pagination; optional metadata and observed format-link
+expansion; public-byline attribution; reference-ASIN coverage; explicit budget,
+failure and stopping reports. Both new operations have MCP and CLI entry points.
+
+The worker is experimental for operator-controlled single-user deployment.
+Request routing and a browser sandbox do not replace external OS network/resource
+isolation. Tests and live verification are listed in [development status](DEVELOPMENT_STATUS.md).
+All verification runs on development/operator machines; GitHub Actions is not used.
+
+Still required before claiming exhaustive author coverage: reference-catalogue
+reconciliation, site-specific expandable controls and format selectors beyond
+observed links, dynamic request patterns unsupported by the current GET/HEAD
+policy, and an explicit approved provider adapter where needed. A Load More
+button or a blocked endpoint remains a reported gap, not an empty result.
 
 ## 0.3 — Reconciled author catalogue and marketplaces
 

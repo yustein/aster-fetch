@@ -29,6 +29,8 @@ AMAZON_MARKETPLACES = frozenset(
 )
 MAX_HTML_CHARS = 5_000_000
 MAX_REVIEWS = 50
+MAX_DISCOVERY_LINKS = 20_000
+MAX_DISCOVERY_CONTROLS = 500
 ASIN_RE = re.compile(r"^[A-Z0-9]{10}$")
 PRODUCT_PATH_RE = re.compile(
     r"/(?:dp|gp/product|gp/aw/d)/([A-Z0-9]{10})(?:/|$)", re.IGNORECASE
@@ -574,7 +576,8 @@ def discover_book_links(html: str, url: str) -> dict[str, Any]:
                 "completeness": {"status": "unknown", "end_reached": False}}
     items: dict[tuple[str, str], dict[str, Any]] = {}
     next_pages: list[str] = []
-    for anchor in soup.select("a[href]")[:20_000]:
+    anchors = soup.select("a[href]")
+    for anchor in anchors[:MAX_DISCOVERY_LINKS]:
         product = _product_url(anchor.get("href"), source_url)
         if product:
             items.setdefault((product["marketplace"], product["asin"]), {
@@ -592,7 +595,8 @@ def discover_book_links(html: str, url: str) -> dict[str, Any]:
             if target and target[1] == marketplace:
                 next_pages.append(target[0])
     load_more = []
-    for node in soup.select("button, [role=button]")[:500]:
+    controls = soup.select("button, [role=button]")
+    for node in controls[:MAX_DISCOVERY_CONTROLS]:
         label = _text(node, 200) or ""
         if re.search(r"load more|show more|more books|daha fazla", label, re.I):
             load_more.append(label)
@@ -604,6 +608,8 @@ def discover_book_links(html: str, url: str) -> dict[str, Any]:
             "status": "partial" if items else "unknown", "end_reached": False,
             "discovered_count": len(items), "catalogue_total": None,
             "has_more_controls": bool(next_pages or load_more),
+            "link_scan_truncated": len(anchors) > MAX_DISCOVERY_LINKS,
+            "control_scan_truncated": len(controls) > MAX_DISCOVERY_CONTROLS,
             "reason": "Only links in supplied HTML were observed; author association, pagination and dynamic loading are not exhaustively verified.",
         },
     }

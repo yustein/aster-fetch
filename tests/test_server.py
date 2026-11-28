@@ -78,7 +78,7 @@ async def test_batch_keeps_input_order_and_per_item_failures(monkeypatch):
 async def test_book_adapter_keeps_retrieval_provenance(monkeypatch):
     html = (Path(__file__).parent / "fixtures" / "book_product.html").read_text()
 
-    async def fake_document(url):
+    async def fake_document(url, **kwargs):
         return {"status": "ok", "html": html, "final_url": url,
                 "source_url": url, "retrieved_at": "2026-11-28T08:00:00Z", "live": True}
 
@@ -91,10 +91,99 @@ async def test_book_adapter_keeps_retrieval_provenance(monkeypatch):
 
 
 async def test_book_adapter_rejects_non_amazon_before_network(monkeypatch):
-    async def unexpected(url):
+    async def unexpected(url, **kwargs):
         raise AssertionError("must not fetch an unsupported domain")
 
     monkeypatch.setattr(server.retrieval, "fetch_document", unexpected)
     mcp = server.create_server()
     _text, result = await mcp.call_tool("get_book_metadata", {"url": "https://amazon.com.evil.example/dp/B012345678"})
     assert result["status"] == "error"
+
+
+async def test_browser_book_metadata_preserves_partial_retrieval_and_market_scope(monkeypatch):
+    html = (Path(__file__).parent / "fixtures" / "book_product.html").read_text()
+
+    async def fake_render(url, **kwargs):
+        assert kwargs["allowed_hosts"] == frozenset({"amazon.com", "www.amazon.com"})
+        return {"status": "ok", "html": html, "source_url": url, "final_url": url,
+                "retrieved_at": "2026-11-28T10:00:00Z", "live": True,
+                "completeness": "partial", "traversal": {"limits_hit": ["request_limit"]}}
+
+    monkeypatch.setattr(server.browser, "render_document", fake_render)
+    _text, result = await server.create_server().call_tool(
+        "get_book_metadata", {"url": "https://www.amazon.com/dp/B012345678", "mode": "browser"}
+    )
+    assert result["retrieval"]["completeness"] == "partial"
+    assert result["retrieval"]["traversal"]["limits_hit"] == ["request_limit"]
+    assert "html" not in result["retrieval"]
+    assert result["observed_at"] == "2026-11-28T10:00:00Z"
+
+
+async def test_browser_and_catalogue_mcp_limits_reject_before_execution():
+    mcp = server.create_server()
+    for name, arguments in (
+        ("render_page", {"url": "https://example.com", "max_scrolls": 11}),
+        ("crawl_author_catalogue", {"url": "https://www.amazon.com/stores/-/author/B012345678",
+                                     "max_pages": 21}),
+        ("crawl_author_catalogue", {"url": "https://www.amazon.com/stores/-/author/B012345678",
+                                     "expected_asins": ["not-an-asin"]}),
+    ):
+        with pytest.raises(Exception, match="validation error"):
+            await mcp.call_tool(name, arguments)
+
+
+async def test_capabilities_does_not_imply_browser_runtime_verified(monkeypatch):
+    monkeypatch.delenv("ASTER_SEARCH_BROWSER_ENABLED", raising=False)
+    _text, result = await server.create_server().call_tool("capabilities", {})
+    assert result["dynamic_browser_rendering"] is False
+    assert result["browser"]["runtime_verified"] is False
+    assert result["complete_author_catalogue"] is False
+
+
+async def test_book_redirect_cannot_silently_replace_requested_asin(monkeypatch):
+    html = (Path(__file__).parent / "fixtures" / "book_product.html").read_text()
+
+    async def redirected(url, **kwargs):
+        return {"status": "ok", "html": html, "source_url": url,
+                "final_url": "https://www.amazon.com/dp/B087654321", "live": True}
+
+    monkeypatch.setattr(server.retrieval, "fetch_document", redirected)
+    _text, result = await server.create_server().call_tool(
+        "get_book_metadata", {"url": "https://www.amazon.com/dp/B012345678"}
+    )
+    assert result["status"] == "error"
+    assert result["error_code"] == "redirect_identity_mismatch"
+    assert result["requested_asin"] == "B012345678"
+    assert "work" not in result
+    assert "html" not in result["retrieval"]
+
+
+async def test_book_metadata_requires_product_url_before_network(monkeypatch):
+    async def unexpected(*args, **kwargs):
+        raise AssertionError("an author URL is not a product listing")
+
+    monkeypatch.setattr(server.retrieval, "fetch_document", unexpected)
+    _text, result = await server.create_server().call_tool(
+        "get_book_metadata", {"url": "https://www.amazon.com/stores/-/author/B012345678"}
+    )
+    assert result["error_code"] == "unsupported_product_url"
+
+
+async def test_browser_discovery_keeps_links_removed_from_final_dom(monkeypatch):
+    async def rendered(url, **kwargs):
+        return {"status": "ok", "html": "<html><title>Author</title><body></body></html>",
+                "source_url": url, "final_url": url, "live": True,
+                "traversal": {"observed_links": [
+                    {"url": "https://www.amazon.com/dp/B012345678", "text": "Earlier card"},
+                    {"url": "https://www.amazon.com/dp/B012345678", "text": "Duplicate"},
+                ]}}
+
+    monkeypatch.setattr(server.browser, "render_document", rendered)
+    _text, result = await server.create_server().call_tool(
+        "discover_author_books", {"url": "https://www.amazon.com/stores/-/author/B087654321",
+                                    "mode": "browser"}
+    )
+    assert result["cumulative_browser_candidates_added"] == 1
+    assert result["completeness"]["discovered_count"] == 1
+    assert result["completeness"]["status"] == "partial"
+    assert result["items"][0]["author_match"] == "unverified"

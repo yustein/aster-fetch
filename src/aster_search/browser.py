@@ -1,0 +1,447 @@
+"""Opt-in, process-bounded Chromium rendering for trusted single-user use.
+
+HTTP routing is a controlled retrieval mechanism, not an OS network sandbox.
+Deployers must provide OS egress/resource isolation for hostile or multi-tenant
+workloads. Chromium's own sandbox is always required and never disabled.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import importlib.util
+import json
+import os
+import signal
+import sys
+from pathlib import Path
+
+from .extraction import MAX_OUTPUT_CHARS, extract_html
+from .retrieval import _envelope
+from .security import URLRejected, parse_http_url
+
+MAX_WORKER_OUTPUT = 8_000_000
+MAX_WORKER_STDERR = 64_000
+BROWSER_LIMITS = {
+    "max_scrolls": 10,
+    "max_wait_ms": 2000,
+    "max_timeout_seconds": 60,
+    "max_requests": 80,
+    "max_parallel_requests": 4,
+    "max_total_download_bytes": 12_000_000,
+    "max_resource_bytes": 2_000_000,
+    "max_dom_chars": 1_000_000,
+    "max_dom_nodes": 20_000,
+    "max_observed_links": 500,
+}
+ISOLATION_WARNING = (
+    "Experimental trusted single-user renderer. Request routing and Chromium's sandbox "
+    "do not provide OS-level network, memory or process isolation; use externally enforced "
+    "egress and resource controls for hostile or multi-tenant workloads."
+)
+
+
+def browser_capabilities() -> dict:
+    """Report configuration/package checks without pretending a browser was launched."""
+    try:
+        package_available = importlib.util.find_spec("playwright") is not None
+        process_monitor_available = importlib.util.find_spec("psutil") is not None
+    except (ImportError, ValueError):
+        package_available = False
+        process_monitor_available = False
+    enabled = os.environ.get("ASTER_SEARCH_BROWSER_ENABLED", "").lower() in {"1", "true", "yes"}
+    supported_platform = sys.platform.startswith("linux")
+    return {
+        "enabled": enabled,
+        "available": package_available and process_monitor_available and supported_platform,
+        "package_available": package_available,
+        "process_monitor_available": process_monitor_available,
+        "child_subreaper_required": True,
+        "supported_platform": supported_platform,
+        "executable_configured": bool(os.environ.get("ASTER_SEARCH_BROWSER_EXECUTABLE")),
+        "runtime_verified": False,
+        "worker_process_isolation": supported_platform,
+        "chromium_sandbox_required": True,
+        "os_egress_isolation": False,
+        "support_level": "experimental_trusted_single_user",
+        "network_policy": "pinned_http_fetch_and_route_fulfill",
+        "limits": dict(BROWSER_LIMITS),
+        "limitations": [
+            ISOLATION_WARNING,
+            "Only GET/HEAD requests; POST APIs, WebSockets, service workers, downloads and popups are blocked.",
+            "Main-page HTTP redirects are resolved before navigation; later resource redirects are blocked.",
+            "No authentication, caller cookies, automatic challenge bypass or guarantee of catalogue completeness.",
+        ],
+    }
+
+
+def _browser_envelope(url: str) -> dict:
+    result = _envelope(url)
+    result.update(provider="browser_http_bridge", renderer="playwright_chromium")
+    result["warnings"] = [ISOLATION_WARNING]
+    return result
+
+
+def _worker_environment() -> dict[str, str]:
+    # In particular, no API keys, proxy variables, cloud credentials or inherited
+    # PYTHONPATH are sent to the child or browser process.
+    allowed = {
+        "PATH",
+        "HOME",
+        "LANG",
+        "LC_ALL",
+        "LC_CTYPE",
+        "TZ",
+        "TMPDIR",
+        "TEMP",
+        "TMP",
+        "XDG_CACHE_HOME",
+        "XDG_RUNTIME_DIR",
+        "PLAYWRIGHT_BROWSERS_PATH",
+        "ASTER_SEARCH_BROWSER_EXECUTABLE",
+    }
+    environment = {name: value for name, value in os.environ.items() if name in allowed}
+    environment["PYTHONPATH"] = str(Path(__file__).resolve().parent.parent)
+    environment["PYTHONUTF8"] = "1"
+    environment["ASTER_SEARCH_BROWSER_ENABLED"] = "1"
+    return environment
+
+
+class WorkerOutputExceeded(Exception):
+    pass
+
+
+async def _bounded_read(stream: asyncio.StreamReader, limit: int) -> bytes:
+    chunks = bytearray()
+    while True:
+        chunk = await stream.read(min(65536, limit - len(chunks) + 1))
+        if not chunk:
+            return bytes(chunks)
+        chunks.extend(chunk)
+        if len(chunks) > limit:
+            raise WorkerOutputExceeded
+
+
+async def _bounded_line(stream: asyncio.StreamReader, limit: int) -> bytes:
+    output = bytearray()
+    while True:
+        chunk = await stream.read(min(65536, limit - len(output) + 1))
+        if not chunk:
+            return bytes(output)
+        newline = chunk.find(b"\n")
+        output.extend(chunk if newline < 0 else chunk[:newline])
+        if len(output) > limit:
+            raise WorkerOutputExceeded
+        if newline >= 0:
+            return bytes(output)
+
+
+class _ProcessTracker:
+    """Track verified descendant identities, including Playwright's detached groups."""
+
+    def __init__(self, root_pid: int):
+        import psutil
+
+        self.psutil = psutil
+        self.root_pid = root_pid
+        self.identities: dict[int, tuple[float, int]] = {}
+
+    def snapshot(self) -> None:
+        try:
+            root = self.psutil.Process(self.root_pid)
+            processes = [root]
+            try:
+                processes.extend(root.children(recursive=True))
+            except self.psutil.Error:
+                pass
+        except self.psutil.Error:
+            processes = []
+        for process in processes:
+            try:
+                self.identities[process.pid] = (process.create_time(), os.getpgid(process.pid))
+            except (self.psutil.Error, ProcessLookupError):
+                pass
+
+    def live(self) -> list:
+        found = []
+        for pid, (created, _group) in self.identities.items():
+            try:
+                process = self.psutil.Process(pid)
+                if (
+                    process.create_time() == created
+                    and process.status() != self.psutil.STATUS_ZOMBIE
+                ):
+                    found.append(process)
+            except self.psutil.Error:
+                pass
+        return found
+
+    async def monitor(self) -> None:
+        while True:
+            self.snapshot()
+            await asyncio.sleep(0.05)
+
+    def kill_verified_groups(self) -> None:
+        groups = set()
+        for process in self.live():
+            try:
+                group = os.getpgid(process.pid)
+                if group != os.getpgrp():
+                    groups.add(group)
+            except ProcessLookupError:
+                pass
+        for group in groups:
+            try:
+                os.killpg(group, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+
+
+async def _finish_worker(process, tracker: _ProcessTracker, *, acknowledge: bool) -> dict:
+    # The worker becomes a Linux child subreaper and waits for ACK after its
+    # terminal result. Thus detached/orphaned Chromium descendants are still
+    # discoverable here, even if Playwright's Node driver exited quickly.
+    tracker.snapshot()
+    if acknowledge and process.stdin is not None:
+        try:
+            process.stdin.write(b"ACK\n")
+            await process.stdin.drain()
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+    elif process.returncode is None:
+        try:
+            os.kill(process.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+    # SIGTERM targets Python only: its handler cancels rendering and allows
+    # Playwright's own graceful browser shutdown before forceful group cleanup.
+    for _ in range(20):
+        tracker.snapshot()
+        if not tracker.live():
+            break
+        await asyncio.sleep(0.05)
+    tracker.snapshot()
+    tracker.kill_verified_groups()
+    if process.stdin is not None:
+        process.stdin.close()
+    try:
+        async with asyncio.timeout(2):
+            await process.wait()
+    except TimeoutError:
+        tracker.kill_verified_groups()
+    for _ in range(20):
+        if not tracker.live():
+            break
+        await asyncio.sleep(0.05)
+    return {
+        "verified": not tracker.live() and process.returncode is not None,
+        "tracked_process_count": len(tracker.identities),
+        "detached_group_tracking": True,
+    }
+
+
+async def _run_worker(payload: dict) -> dict:
+    """Private injectable process seam; no arbitrary program/script tool exists."""
+    # Resolve the optional monitor before spawning anything; a missing extra
+    # must not leave an untracked child behind.
+    tracker = _ProcessTracker(0)
+    process = await asyncio.create_subprocess_exec(
+        sys.executable,
+        "-m",
+        "aster_search.browser_worker",
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        env=_worker_environment(),
+        start_new_session=True,
+        limit=65536,
+    )
+    tracker.root_pid = process.pid
+    tracker.snapshot()
+    monitor = asyncio.create_task(tracker.monitor())
+    readers: list[asyncio.Task] = []
+    acknowledge = False
+    data = None
+    try:
+        assert (
+            process.stdin is not None and process.stdout is not None and process.stderr is not None
+        )
+        async with asyncio.timeout(payload["timeout_seconds"]):
+            process.stdin.write(json.dumps(payload).encode("utf-8") + b"\n")
+            await process.stdin.drain()
+            readers = [
+                asyncio.create_task(_bounded_line(process.stdout, MAX_WORKER_OUTPUT)),
+                asyncio.create_task(_bounded_read(process.stderr, MAX_WORKER_STDERR)),
+            ]
+            done, _ = await asyncio.wait(readers, return_when=asyncio.FIRST_COMPLETED)
+            if readers[1] in done:
+                readers[1].result()  # Detect oversized stderr before waiting on stdout.
+            stdout = await readers[0]
+            if readers[1].done():
+                readers[1].result()
+            data = json.loads(stdout)
+            if not isinstance(data, dict) or data.get("status") not in {"ok", "blocked", "error"}:
+                raise ValueError("Invalid browser worker output.")
+            acknowledge = True
+            return data
+    finally:
+        cleanup_task = asyncio.create_task(
+            _finish_worker(process, tracker, acknowledge=acknowledge)
+        )
+        try:
+            cleanup = await asyncio.shield(cleanup_task)
+        except asyncio.CancelledError:
+            # A second cancellation must not abandon process cleanup.
+            await cleanup_task
+            raise
+        finally:
+            monitor.cancel()
+            for reader in readers:
+                if not reader.done():
+                    reader.cancel()
+            await asyncio.gather(monitor, *readers, return_exceptions=True)
+        if isinstance(data, dict):
+            data["worker_cleanup"] = cleanup
+            if not cleanup["verified"]:
+                data.clear()
+                data.update(
+                    status="error",
+                    error_code="browser_cleanup_failed",
+                    error="Browser descendant termination could not be verified.",
+                    worker_cleanup=cleanup,
+                )
+
+
+async def render_document(
+    url: str,
+    *,
+    max_scrolls: int = 4,
+    wait_ms: int = 500,
+    timeout_seconds: int = 35,
+    allowed_hosts: frozenset[str] | None = None,
+) -> dict:
+    """Render a bounded public document; opt-in and supported Chromium required."""
+    result = _browser_envelope(url)
+    try:
+        source_url = str(parse_http_url(url))
+        if (
+            isinstance(max_scrolls, bool)
+            or not isinstance(max_scrolls, int)
+            or not 0 <= max_scrolls <= 10
+        ):
+            raise ValueError("max_scrolls must be an integer between 0 and 10")
+        if isinstance(wait_ms, bool) or not isinstance(wait_ms, int) or not 100 <= wait_ms <= 2000:
+            raise ValueError("wait_ms must be an integer between 100 and 2000")
+        if (
+            isinstance(timeout_seconds, bool)
+            or not isinstance(timeout_seconds, int)
+            or not 5 <= timeout_seconds <= 60
+        ):
+            raise ValueError("timeout_seconds must be an integer between 5 and 60")
+        if allowed_hosts is not None and parse_http_url(url).host not in allowed_hosts:
+            raise URLRejected("host_not_allowed", "The destination is outside the permitted hosts.")
+    except URLRejected as exc:
+        result.update(error_code=exc.code, error=str(exc))
+        return result
+    except ValueError as exc:
+        result.update(error_code="invalid_argument", error=str(exc))
+        return result
+    capabilities = browser_capabilities()
+    if not capabilities["enabled"]:
+        result.update(
+            error_code="browser_disabled",
+            error="Browser rendering is opt-in. Set ASTER_SEARCH_BROWSER_ENABLED=1 for trusted single-user use.",
+        )
+        return result
+    if not capabilities["available"]:
+        result.update(
+            error_code="browser_unavailable",
+            error="Install the browser extra and a sandbox-capable Chromium on a supported Linux host. Browser executable startup has not been verified.",
+        )
+        return result
+    payload = {
+        "url": source_url,
+        "max_scrolls": max_scrolls,
+        "wait_ms": wait_ms,
+        "timeout_seconds": timeout_seconds,
+        "allowed_hosts": sorted(allowed_hosts) if allowed_hosts is not None else None,
+    }
+    try:
+        return await _run_worker(payload)
+    except TimeoutError:
+        result.update(
+            error_code="browser_timeout",
+            error="Browser rendering exceeded its overall deadline; the worker and tracked browser descendants were terminated.",
+        )
+    except WorkerOutputExceeded:
+        result.update(
+            error_code="browser_output_limit",
+            error="Browser worker output exceeded its byte limit; the worker and tracked browser descendants were terminated.",
+        )
+    except (ImportError, OSError, ValueError, RuntimeError):
+        result.update(
+            error_code="browser_worker_error",
+            error="The isolated browser worker failed. Check the optional runtime and sandbox as the host operator.",
+        )
+    return result
+
+
+async def render_page(
+    url: str,
+    output_format: str = "markdown",
+    max_chars: int = 20_000,
+    *,
+    max_scrolls: int = 4,
+    wait_ms: int = 500,
+    timeout_seconds: int = 35,
+) -> dict:
+    """Return rendered text/Markdown while preserving traversal evidence."""
+    if output_format not in {"markdown", "text"}:
+        return {
+            **_browser_envelope(url),
+            "error_code": "invalid_argument",
+            "error": "output_format must be markdown or text",
+        }
+    if (
+        isinstance(max_chars, bool)
+        or not isinstance(max_chars, int)
+        or not 1 <= max_chars <= MAX_OUTPUT_CHARS
+    ):
+        return {
+            **_browser_envelope(url),
+            "error_code": "invalid_argument",
+            "error": "max_chars must be an integer between 1 and 100000",
+        }
+    result = await render_document(
+        url, max_scrolls=max_scrolls, wait_ms=wait_ms, timeout_seconds=timeout_seconds
+    )
+    if result["status"] != "ok":
+        return result
+    html = result.pop("html")
+    warnings = list(result.get("warnings", []))
+    original_completeness = result.get("completeness", "unknown")
+    extracted = extract_html(html, result["final_url"], output_format, max_chars)
+    extracted["warnings"] = [
+        warning
+        for warning in extracted["warnings"]
+        if not warning.startswith("HTTP extraction does not execute JavaScript")
+    ]
+    result.update(extracted)
+    result["warnings"] = list(
+        dict.fromkeys(
+            warnings
+            + extracted["warnings"]
+            + [
+                "Content was extracted from a bounded rendered DOM. Scroll stabilization does not prove catalogue completeness.",
+                "Live indicates current network retrieval, not the date the publisher updated the content.",
+            ]
+        )
+    )
+    if original_completeness == "partial":
+        result["completeness"] = "partial"
+    if not result.get("content", "").strip():
+        result.update(
+            status="error",
+            error_code="empty_content",
+            error="The rendered document contained no extractable text.",
+        )
+    return result

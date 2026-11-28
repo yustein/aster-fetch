@@ -1,7 +1,7 @@
 # Aster Search MCP
 
 Self-hosted web search and AI-readable content extraction, with Amazon book and
-author intelligence. **Version 0.1.0 is an early development foundation.**
+author intelligence. **Version 0.2.0 adds experimental dynamic rendering and bounded catalogue traversal.**
 
 Aster Search brings general web retrieval and specialist workflows into one MCP
 server. The public core is MIT-licensed and runs without an Aster-hosted account.
@@ -13,6 +13,8 @@ own SearXNG instance or Brave Search API credentials.
 - Live, bounded HTTP page retrieval with Markdown/text output inside a JSON
   evidence envelope: source/final URL, timestamp, content hash and truncation.
 - Batch retrieval of up to ten URLs with three concurrent requests.
+- Optional Chromium rendering in a fresh worker process, with bounded scrolling,
+  request controls and explicit partial-result reporting. Disabled by default.
 - Search-provider adapters for SearXNG and Brave, with domain filtering and
   deduplication. Search results explicitly remain unverified indexed snippets.
 - Amazon product metadata parsing: observed titles, descriptions, authors,
@@ -20,12 +22,15 @@ own SearXNG instance or Brave Search API credentials.
   metadata. Fields that cannot be observed remain unknown.
 - Discovery of product and pagination links present in an Amazon author page's
   loaded HTML, with explicit incomplete-catalogue status.
+- Bounded traversal of observed same-author pagination, optional listing metadata
+  and format-link discovery, and comparison with an operator-supplied ASIN baseline.
+  Discovered candidates and confirmed author matches remain separate.
 - ISBN-10/13 checksum validation and transparent comparisons by rating count,
   written review count, highest displayed rating or comparable sales rank.
 - MCP over stdio or authenticated stateless Streamable HTTP, plus a small CLI.
 
-**Not implemented yet:** browser rendering and exhaustive dynamic pagination,
-complete author reconciliation, global availability verification, historical
+**Not implemented yet:** verified exhaustive author coverage, complete work/edition
+reconciliation, global availability verification, historical
 storage, monitoring, private KDP reports, WordPress integration and commercial
 skill packages. See the [roadmap](docs/ROADMAP.md).
 
@@ -95,6 +100,42 @@ server returns `not_configured`, never fabricated results. The trusted-origins
 setting applies only to your configured search service; it never opens private
 network access through `fetch_page`.
 
+### Dynamic rendering and author traversal
+
+The browser is an optional dependency. Install it only where a sandboxed Chromium
+runtime is available, then explicitly enable the worker for the intended process:
+
+```bash
+uv sync --frozen --extra browser
+uv run --frozen playwright install chromium
+export ASTER_SEARCH_BROWSER_ENABLED=1
+uv run --frozen aster-search render https://example.com --max-scrolls 4
+```
+
+An existing Chromium/Google Chrome installation can be selected with the
+operator-only `ASTER_SEARCH_BROWSER_EXECUTABLE` environment variable. Its absolute
+executable path is never an MCP argument. The worker retains the Chromium sandbox;
+an unavailable runtime or unsupported sandbox returns a structured error.
+
+To inspect the author catalogue used for this project's first use case:
+
+```bash
+uv run --frozen aster-search catalogue \
+  https://www.amazon.com/stores/-/author/B07FB92Z7T \
+  --mode browser --max-pages 5 --max-books 100 --metadata
+```
+
+Use repeated `--expected-asin` arguments to compare against a known reference list.
+The report distinguishes observed candidates, author attribution, page failures,
+remaining pagination and reference coverage. Even 100% coverage of that reference
+does not establish that every published book or edition has been found.
+
+Browser reads use bounded GET requests and do not import login cookies or execute
+arbitrary user-provided scripts. Sites requiring unsupported requests, interactive
+controls, sign-in or CAPTCHA can remain partial or blocked. There is no automatic
+retry through another access route after a denial. See
+[browser and catalogue operation](docs/BROWSER_AND_CATALOGUE.md).
+
 ### HTTP transport
 
 Generate a dedicated random token and keep it in your shell or secret manager:
@@ -132,6 +173,9 @@ docker run --rm --read-only --tmpfs /tmp -p 127.0.0.1:8787:8787 \
   serve --transport streamable-http --host 0.0.0.0 --port 8787
 ```
 
+This base image supplies native HTTP retrieval; it does not install Chromium or
+enable the experimental browser worker.
+
 ## MCP tools
 
 | Tool | Behavior |
@@ -139,10 +183,12 @@ docker run --rm --read-only --tmpfs /tmp -p 127.0.0.1:8787:8787 \
 | `capabilities` | Report version and configured features without exposing secrets. |
 | `search_web` | Search an operator-configured provider. |
 | `fetch_page` | Read one public page as Markdown/text with provenance. |
+| `render_page` | Render JavaScript content with an explicitly enabled browser worker. |
 | `fetch_batch` | Read up to ten pages with individual result states. |
 | `extract_content` | Parse supplied HTML without making a network request. |
-| `get_book_metadata` | Fetch and parse one Amazon listing. |
-| `discover_author_books` | Extract product links from one loaded Amazon page. |
+| `get_book_metadata` | Fetch and parse one Amazon listing using HTTP or browser mode. |
+| `discover_author_books` | Extract product links from one loaded Amazon page using either mode. |
+| `crawl_author_catalogue` | Traverse observed author pages with budgets, attribution and reference coverage. |
 | `parse_book_metadata` | Parse supplied Amazon HTML; provenance is unverified. |
 | `verify_isbn` | Validate and normalize an ISBN; does not establish book identity. |
 | `rank_author_books` | Rank supplied observations by an explicit metric. |
@@ -181,15 +227,18 @@ review database or private publishing records.
 
 ```bash
 uv sync --frozen --extra dev
-uv run --frozen pytest -q
-uv run --frozen ruff check .
-uv run --frozen python -m build
+uv run --frozen python scripts/verify.py
 ```
 
 The default test suite is offline. It exercises request boundaries, redirects,
 decompression limits, parser ambiguity, unknown values, review deduplication,
 rank comparability and the actual MCP interface. Live site access is a separate
 check and is not implied by fixture tests.
+
+Verification runs directly on the developer's or operator's own machine.
+This project does not use GitHub Actions. The CLI uses exit code 0 for an `ok`
+result, 2 for a `partial` result and 1 for a retrieval/configuration failure;
+always inspect the returned coverage and warnings as well as the exit code.
 
 - [Product specification](docs/PRODUCT_SPEC.md)
 - [Decisions and assumptions](docs/DECISIONS.md)

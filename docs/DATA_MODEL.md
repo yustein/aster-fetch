@@ -36,6 +36,23 @@ scope and separate public proxies from private sales-based rankings.
 
 ## Answer contract
 
+The 0.2 catalogue response separates `items` (listing candidates), `pages`
+(catalogue retrieval evidence), `metadata_pages` (listing retrieval evidence),
+`coverage`, `reference_baseline` and `completeness.stop_reasons`. Each candidate
+has `author_match`, `candidate_status`, `discovered_on` and a metadata status.
+Public byline links can establish the reported author-ID match; a generic product
+link cannot. Observed format variants remain distinct listings until independent
+edition/work reconciliation is implemented.
+
+Browser traversal preserves cumulatively observed links across scroll snapshots,
+including links that disappear from a virtualized final DOM. A rendered DOM or
+supplied baseline never makes `catalogue_complete` true by itself. Missing and
+blocked candidates remain unknown and cannot silently remove an existing entry.
+
+Aggregate catalogue metadata limits descriptions and visible review metadata,
+and reports that truncation. The single-book tool can return the larger observed
+description/review content. Raw HTML is not embedded in the catalogue result.
+
 A comparative answer carries the question, chosen metric, marketplace/category,
 time window, eligible and observed counts, exclusions, ranked records, ties,
 source references and limitations. A partial catalogue produces a scoped answer
