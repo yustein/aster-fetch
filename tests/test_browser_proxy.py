@@ -9,6 +9,7 @@ import pytest
 
 from aster_search import browser, browser_proxy
 from aster_search.browser_proxy import MAX_HEADER_BYTES, PinnedConnectProxy, ProxyRejected
+from aster_search.browser_worker import chromium_launch_args
 from aster_search.security import ValidatedTarget, parse_http_url
 
 
@@ -72,6 +73,8 @@ async def test_isolated_proxy_listener_address(listener, monkeypatch):
     async with PinnedConnectProxy() as proxy:
         assert listener[1].call_args.args[1:3] == ("127.0.0.2", 0)
         assert proxy.url == "http://127.0.0.2:49152"
+        resolver_flags = [arg for arg in chromium_launch_args(proxy.url) if "resolver-rules" in arg]
+        assert resolver_flags == ["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.2"]
 
 
 @pytest.mark.parametrize("address", ["0.0.0.0", "192.0.2.8", "::1", "localhost", ""])
@@ -80,6 +83,12 @@ async def test_invalid_proxy_listener_never_binds(listener, monkeypatch, address
     with pytest.raises(ValueError, match="IPv4 loopback"):
         await PinnedConnectProxy().start()
     listener[1].assert_not_called()
+
+
+@pytest.mark.parametrize("host", ["192.0.2.8", "0.0.0.0", "example.org", "[::1]"])
+def test_chromium_resolver_rejects_non_loopback_ipv4_listener(host):
+    with pytest.raises(ValueError):
+        chromium_launch_args(f"http://{host}:49152")
 
 
 def stream(data=b"", *, eof=True):

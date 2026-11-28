@@ -5,12 +5,14 @@ from __future__ import annotations
 import asyncio
 import ctypes
 import hashlib
+import ipaddress
 import json
 import os
 import signal
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -18,19 +20,25 @@ from .browser import BROWSER_LIMITS, _browser_envelope
 from .retrieval import USER_AGENT, Download, RetrievalError, _blocked_html, request_bytes
 from .security import URLRejected, parse_http_url
 
+
 # Browser-side networking must never fall through to an Internet-capable browser
 # transport. A rejecting local proxy and DNS rules are defense in depth, not OS
 # isolation. Each served HTTP byte comes from the validated Python bridge.
-LAUNCH_ARGS = [
-    "--disable-background-networking",
-    "--disable-component-update",
-    "--disable-domain-reliability",
-    "--disable-sync",
-    "--disable-quic",
-    "--no-pings",
-    "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
-    "--webrtc-ip-handling-policy=disable_non_proxied_udp",
-]
+def chromium_launch_args(proxy_url: str) -> list[str]:
+    """Disable browser resolution except for the worker's own numeric listener."""
+    host = ipaddress.IPv4Address(urlsplit(proxy_url).hostname or "")
+    if not host.is_loopback:
+        raise ValueError("Chromium requires an IPv4 loopback proxy listener.")
+    return [
+        "--disable-background-networking",
+        "--disable-component-update",
+        "--disable-domain-reliability",
+        "--disable-sync",
+        "--disable-quic",
+        "--no-pings",
+        f"--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE {host}",
+        "--webrtc-ip-handling-policy=disable_non_proxied_udp",
+    ]
 
 # Fixed document guards, never caller-supplied code. Dedicated workers are also
 # disabled because add_init_script does not instrument a worker's global object.
@@ -438,6 +446,7 @@ async def render_in_worker(payload: dict, *, fetcher=request_bytes) -> dict:
             }
         proxy = await asyncio.start_server(_reject_proxy, "127.0.0.1", 0)
         port = proxy.sockets[0].getsockname()[1]
+        proxy_url = f"http://127.0.0.1:{port}"
         browser = None
         try:
             async with async_playwright() as playwright:
@@ -446,8 +455,8 @@ async def render_in_worker(payload: dict, *, fetcher=request_bytes) -> dict:
                         headless=True,
                         chromium_sandbox=True,
                         executable_path=executable,
-                        proxy={"server": f"http://127.0.0.1:{port}", "bypass": "<-loopback>"},
-                        args=LAUNCH_ARGS,
+                        proxy={"server": proxy_url, "bypass": "<-loopback>"},
+                        args=chromium_launch_args(proxy_url),
                         timeout=min(10_000, payload["timeout_seconds"] * 1000),
                     )
                 except PlaywrightError:

@@ -26,10 +26,10 @@ from .author_state import (
 from .browser import BROWSER_LIMITS, _browser_envelope
 from .browser_worker import (
     INIT_SCRIPT,
-    LAUNCH_ARGS,
     SNAPSHOT_SCRIPT,
     RenderState,
     _collect_snapshot,
+    chromium_launch_args,
 )
 from .retrieval import _blocked_html
 from .security import URLRejected, parse_http_url
@@ -329,7 +329,8 @@ async def render_native_in_worker(payload):
             browser = await playwright.chromium.launch(
                 executable_path=executable, headless=True, chromium_sandbox=True,
                 proxy={"server": proxy.url, "bypass": "<-loopback>"},
-                args=LAUNCH_ARGS, timeout=min(10_000, payload["timeout_seconds"] * 1000),
+                args=chromium_launch_args(proxy.url),
+                timeout=min(10_000, payload["timeout_seconds"] * 1000),
             )
             try:
                 context = await browser.new_context(
