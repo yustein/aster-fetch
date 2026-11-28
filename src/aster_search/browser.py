@@ -261,6 +261,7 @@ async def _run_worker(payload: dict) -> dict:
     readers: list[asyncio.Task] = []
     acknowledge = False
     data = None
+    failure: BaseException | None = None
     try:
         assert (
             process.stdin is not None and process.stdout is not None and process.stderr is not None
@@ -283,17 +284,26 @@ async def _run_worker(payload: dict) -> dict:
                 raise ValueError("Invalid browser worker output.")
             acknowledge = True
             return data
+    except BaseException as exc:
+        failure = exc
+        raise
     finally:
         cleanup_task = asyncio.create_task(
             _finish_worker(process, tracker, acknowledge=acknowledge)
         )
+        cleanup = {"verified": False, "state": "unknown"}
         try:
             cleanup = await asyncio.shield(cleanup_task)
-        except asyncio.CancelledError:
+        except asyncio.CancelledError as exc:
             # A second cancellation must not abandon process cleanup.
-            await cleanup_task
+            cleanup = await cleanup_task
+            exc.worker_cleanup = cleanup
             raise
+        except Exception:
+            cleanup = {"verified": False, "state": "failed", "error_code": "cleanup_error"}
         finally:
+            if failure is not None:
+                failure.worker_cleanup = cleanup
             monitor.cancel()
             for reader in readers:
                 if not reader.done():
@@ -309,6 +319,19 @@ async def _run_worker(payload: dict) -> dict:
                     error="Browser descendant termination could not be verified.",
                     worker_cleanup=cleanup,
                 )
+
+
+def _error_cleanup(result: dict, error: BaseException) -> str:
+    """Keep failure-path cleanup evidence without asserting unobserved success."""
+    cleanup = getattr(error, "worker_cleanup", None)
+    if not isinstance(cleanup, dict):
+        cleanup = {"verified": False, "state": "unknown"}
+    result["worker_cleanup"] = cleanup
+    if cleanup.get("verified") is True:
+        return "Tracked live worker and browser descendants were verified terminated."
+    if cleanup.get("state") == "unknown":
+        return "Cleanup verification is unavailable; termination must not be assumed."
+    return "Termination of tracked live worker and browser descendants could not be verified."
 
 
 async def render_document(
@@ -367,20 +390,20 @@ async def render_document(
     }
     try:
         return await _run_worker(payload)
-    except TimeoutError:
+    except TimeoutError as exc:
         result.update(
             error_code="browser_timeout",
-            error="Browser rendering exceeded its overall deadline; the worker and tracked browser descendants were terminated.",
+            error="Browser rendering exceeded its overall deadline. " + _error_cleanup(result, exc),
         )
-    except WorkerOutputExceeded:
+    except WorkerOutputExceeded as exc:
         result.update(
             error_code="browser_output_limit",
-            error="Browser worker output exceeded its byte limit; the worker and tracked browser descendants were terminated.",
+            error="Browser worker output exceeded its byte limit. " + _error_cleanup(result, exc),
         )
-    except (ImportError, OSError, ValueError, RuntimeError):
+    except (ImportError, OSError, ValueError, RuntimeError) as exc:
         result.update(
             error_code="browser_worker_error",
-            error="The isolated browser worker failed. Check the optional runtime and sandbox as the host operator.",
+            error="The isolated browser worker failed. " + _error_cleanup(result, exc),
         )
     return result
 

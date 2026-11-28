@@ -11,7 +11,12 @@ from unittest.mock import AsyncMock
 import pytest
 
 from aster_search import browser
-from aster_search.browser_worker import NetworkBridge, RenderState, _fulfillment_headers
+from aster_search.browser_worker import (
+    NetworkBridge,
+    RenderState,
+    _fulfillment_headers,
+    _resource_identity,
+)
 from aster_search.retrieval import Download, RetrievalError, request_bytes
 
 
@@ -162,6 +167,34 @@ async def test_initial_main_document_is_fulfilled_at_resolved_url():
     reader.assert_not_called()
 
 
+async def test_bare_origin_prefetch_is_reused_for_chromium_root_slash():
+    reader = AsyncMock(side_effect=AssertionError("Root slash must not trigger another fetch"))
+    bridge, state, frame = make_bridge(reader)
+    bridge.initial = Download(
+        "https://example.com", 200, b"<p>Prefetched</p>", "text/html", "utf-8", 0
+    )
+    route = FakeRoute("https://example.com/", resource_type="document", frame=frame)
+    await bridge.route(route)
+    assert state.initial_served
+    assert route.fulfill.call_args.kwargs["body"] == b"<p>Prefetched</p>"
+    reader.assert_not_called()
+
+
+def test_resource_identity_preserves_query_and_nonroot_path_distinctions():
+    assert _resource_identity("https://example.com?x=1") == _resource_identity(
+        "https://example.com/?x=1"
+    )
+    assert _resource_identity("https://example.com/?x=1") != _resource_identity(
+        "https://example.com/?x=2"
+    )
+    assert _resource_identity("https://example.com/book") != _resource_identity(
+        "https://example.com/book/"
+    )
+    assert _resource_identity("https://example.com/a%2Fb") != _resource_identity(
+        "https://example.com/a/b"
+    )
+
+
 async def test_post_is_refused_without_fetch():
     reader = AsyncMock()
     bridge, state, _ = make_bridge(reader)
@@ -294,17 +327,21 @@ async def test_worker_exit_timeout_and_cancellation_reap_child_group(monkeypatch
                     break
                 await asyncio.sleep(0.01)
             task.cancel()
-            with pytest.raises(asyncio.CancelledError):
+            with pytest.raises(asyncio.CancelledError) as raised:
                 await task
+            assert raised.value.worker_cleanup["verified"] is True
         elif mode == "timeout":
-            with pytest.raises(TimeoutError):
+            with pytest.raises(TimeoutError) as raised:
                 await task
+            assert raised.value.worker_cleanup["verified"] is True
         elif mode == "invalid_json":
-            with pytest.raises(ValueError):
+            with pytest.raises(ValueError) as raised:
                 await task
+            assert raised.value.worker_cleanup["verified"] is True
         elif mode == "output_limit":
-            with pytest.raises(browser.WorkerOutputExceeded):
+            with pytest.raises(browser.WorkerOutputExceeded) as raised:
                 await task
+            assert raised.value.worker_cleanup["verified"] is True
         else:
             assert (await task)["status"] == "ok"
         assert created[0].returncode is not None
@@ -329,3 +366,29 @@ async def test_worker_exit_timeout_and_cancellation_reap_child_group(monkeypatch
             except ProcessLookupError:
                 pass
             await process.wait()
+
+
+@pytest.mark.parametrize(
+    "cleanup",
+    [
+        {"verified": True, "tracked_process_count": 4, "detached_group_tracking": True},
+        {"verified": False, "state": "failed"},
+        None,
+    ],
+)
+async def test_timeout_envelope_retains_cleanup_evidence(monkeypatch, cleanup):
+    enable_browser(monkeypatch)
+    error = TimeoutError()
+    if cleanup is not None:
+        error.worker_cleanup = cleanup
+    monkeypatch.setattr(browser, "_run_worker", AsyncMock(side_effect=error))
+    result = await browser.render_document("https://example.com")
+    assert result["error_code"] == "browser_timeout"
+    assert result["worker_cleanup"] == (cleanup or {"verified": False, "state": "unknown"})
+    if cleanup and cleanup["verified"]:
+        assert "verified terminated" in result["error"]
+    else:
+        assert "verified terminated" not in result["error"]
+        assert (
+            "could not be verified" in result["error"] or "must not be assumed" in result["error"]
+        )

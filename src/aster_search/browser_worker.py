@@ -144,6 +144,17 @@ def _fulfillment_headers(download: Download) -> dict[str, str]:
     return headers
 
 
+def _resource_identity(url: str) -> tuple[str, str, int, bytes]:
+    """Match Chromium's implicit root slash without rewriting paths or queries."""
+    parsed = parse_http_url(url)
+    return (
+        parsed.scheme,
+        parsed.host,
+        parsed.port or (443 if parsed.scheme == "https" else 80),
+        parsed.raw_path,
+    )
+
+
 @dataclass
 class RenderState:
     requests_attempted: int = 1  # Initial native prefetch.
@@ -233,7 +244,11 @@ class NetworkBridge:
                 self.state.fail("non_text_resource_omitted")
                 await route.abort("blockedbyclient")
                 return
-            if main and not self.state.initial_served and url == self.initial.url:
+            if (
+                main
+                and not self.state.initial_served
+                and _resource_identity(url) == _resource_identity(self.initial.url)
+            ):
                 self.state.initial_served = True
                 response = self.initial
             else:
