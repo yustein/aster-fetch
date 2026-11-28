@@ -105,7 +105,15 @@ It preserves established work relations and earlier fields when retrieval fails
 or new scalar metadata is missing. Each accepted observation is atomically saved
 before the next listing.
 
+Use repeatable `--listing marketplace:ASIN` to enrich selected book listings in
+the specified order. The key must already exist with a matching product URL in
+the checkpoint. The same ASIN in another marketplace is a separate listing.
+Resume rules still apply within the selection, and `--refresh` only reopens the
+selected listings when a selection is supplied. An invalid selection fails
+before fetching any listings.
+
 Defaults are 50 items, 600 seconds overall and a half-second delay between items.
+Set `--delay-seconds` up to 30 to pace requests for the source.
 The CLI permits up to 1,000 items and 3,600 seconds. A sibling
 `<checkpoint>.enrichment-attempts.jsonl` journal records bounded, sanitized attempt
 metadata. Resume skips previous successes, partial successes, failures, denials

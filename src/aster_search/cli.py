@@ -224,6 +224,8 @@ def _enrich_command(args) -> dict:
                 max_items=args.max_items,
                 max_seconds=args.timeout,
                 refresh=args.refresh,
+                delay_seconds=args.delay_seconds,
+                listing_keys=args.listing,
             )
         )
     except (ValueError, OSError) as exc:
@@ -290,6 +292,11 @@ def main() -> None:
     enrich_cmd.add_argument("--max-items", type=int, default=50)
     enrich_cmd.add_argument("--timeout", type=int, default=600)
     enrich_cmd.add_argument("--refresh", action="store_true")
+    enrich_cmd.add_argument(
+        "--listing", action="append", metavar="MARKETPLACE:ASIN",
+        help="Select an exact book listing in the checkpoint; repeat to set the processing order",
+    )
+    enrich_cmd.add_argument("--delay-seconds", type=float, default=0.5, help="Pause between listing requests")
     search_cmd = commands.add_parser(
         "search", help="Search through an operator-configured provider"
     )

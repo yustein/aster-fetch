@@ -215,8 +215,12 @@ async def enrich_inventory(
     checkpoint_path: str | os.PathLike[str], *, expected_author_id: str | None = None,
     mode: str = "http", max_items: int = 50, max_seconds: int = 600,
     refresh: bool = False, delay_seconds: float = 0.5, fetcher: Fetcher | None = None,
+    listing_keys: list[str] | None = None,
 ) -> dict:
-    """Refresh one bounded batch; previously attempted listings require refresh.
+    """Refresh a bounded batch, optionally restricted to exact checkpoint listing keys.
+
+    Selected listings are considered in the supplied order. Previous attempts
+    still require an explicit refresh, including for a targeted run.
 
     Successful/partial observations also mark their own checkpoint, so a crash
     between checkpoint replacement and journal append cannot repeat a completed
@@ -236,6 +240,11 @@ async def enrich_inventory(
         raise ValueError("expected_author_id must be a valid author identifier.")
     if fetcher is not None and not callable(fetcher):
         raise ValueError("fetcher must be an internal asynchronous callable.")
+    if listing_keys is not None:
+        if (not isinstance(listing_keys, list) or not 1 <= len(listing_keys) <= MAX_ITEMS
+                or any(not isinstance(key, str) or not 1 <= len(key) <= 80 for key in listing_keys)):
+            raise ValueError("Supply a bounded, nonempty list of exact marketplace:ASIN keys.")
+        listing_keys = list(dict.fromkeys(listing_keys))
     path = Path(checkpoint_path).expanduser().absolute()
     if path.is_symlink() or not path.is_file():
         raise ValueError("Use an existing regular inventory checkpoint file.")
@@ -246,7 +255,13 @@ async def enrich_inventory(
         current = inventory.load_checkpoint(path)
         attempts, journal_entries = _read_attempts(journal, current["created_at"])
         enriched = _enriched_keys(current)
-        candidates = [(row, url) for row in current["listings"] if (url := _listing_url(row))]
+        eligible = {
+            row["listing_key"]: (row, url)
+            for row in current["listings"] if (url := _listing_url(row))
+        }
+        if listing_keys is not None and any(key not in eligible for key in listing_keys):
+            raise ValueError("Each selected key must identify an eligible book listing in the checkpoint.")
+        candidates = eligible.values() if listing_keys is None else [eligible[key] for key in listing_keys]
         pending = [(row, url) for row, url in candidates
                    if refresh or row["listing_key"] not in attempts | enriched]
         summary = {
@@ -257,7 +272,8 @@ async def enrich_inventory(
             "skipped_previous_attempts": 0 if refresh else sum(
                 row["listing_key"] in attempts - enriched for row, _ in candidates
             ),
-            "ineligible_listings": len(current["listings"]) - len(candidates),
+            "ineligible_listings": len(current["listings"]) - len(eligible),
+            "selected_listings": len(candidates),
             "stop_reason": "completed", "started_at": _now(),
             "starting_revision": current["revision"],
             "catalogue_complete_verified": False,

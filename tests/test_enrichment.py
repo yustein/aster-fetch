@@ -138,6 +138,42 @@ async def test_resume_skips_success_and_advances_to_next_listing(tmp_path):
     assert third["processed"] == 0 and fetcher.await_count == 2
 
 
+async def test_ordered_listing_selection_preserves_resume_and_limits_refresh(tmp_path):
+    uk = initial(B)
+    uk["source_url"] = product(B, "amazon.co.uk")
+    uk["listing"] = {"marketplace": "amazon.co.uk", "canonical_url": uk["source_url"]}
+    path, _ = checkpoint(tmp_path, [initial(A), initial(B), initial(C), uk])
+
+    async def fetch(url, **kwargs):
+        return document(url.rsplit("/", 1)[-1])
+
+    fetcher = AsyncMock(side_effect=fetch)
+    selected = [f"amazon.com:{B}", f"amazon.com:{A}", f"amazon.com:{B}"]
+    first = await enrichment.enrich_inventory(
+        path, listing_keys=selected, max_items=1, fetcher=fetcher, delay_seconds=0,
+    )
+    second = await enrichment.enrich_inventory(
+        path, listing_keys=selected, fetcher=fetcher, delay_seconds=0,
+    )
+    await enrichment.enrich_inventory(
+        path, listing_keys=[f"amazon.com:{B}"], refresh=True, fetcher=fetcher, delay_seconds=0,
+    )
+    assert first["selected_listings"] == 2 and first["remaining"] == 1
+    assert second["already_enriched"] == 1 and second["remaining"] == 0
+    assert [call.args[0] for call in fetcher.call_args_list] == [product(B), product(A), product(B)]
+
+
+async def test_invalid_listing_selection_fails_before_fetching(tmp_path):
+    path, original = checkpoint(tmp_path, [initial(A)])
+    fetch = AsyncMock()
+    with pytest.raises(ValueError, match="eligible book listing"):
+        await enrichment.enrich_inventory(
+            path, listing_keys=[f"amazon.com:{A}", f"amazon.co.uk:{A}"], fetcher=fetch,
+        )
+    fetch.assert_not_called()
+    assert inventory.load_checkpoint(path)["revision"] == original["revision"]
+
+
 async def test_checkpoint_success_marker_survives_missing_journal(tmp_path):
     path, _ = checkpoint(tmp_path)
     await enrichment.enrich_inventory(path, fetcher=AsyncMock(return_value=document()))
