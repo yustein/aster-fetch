@@ -17,6 +17,7 @@ from typing import Any
 from urllib.parse import parse_qsl, unquote, urlsplit, urlunsplit
 
 from .books import _amazon_url, _product_url
+from .browser_limits import AUTHOR_BROWSER_MAX_TIMEOUT_SECONDS
 from .security import URLRejected, parse_http_url
 
 CARD_SELECTOR = '[data-testid="product-grid-item"]'
@@ -25,7 +26,6 @@ MORE_LABEL = re.compile(r"^(?:show|load)\s+more$", re.I)
 AUTHOR_PATH = re.compile(r"^/stores/(?:[^/]+/)?author/([A-Z0-9]{10})(/allbooks)?/?$", re.I)
 MAX_ACTIONS = 40
 MAX_WAIT_MS = 8000
-MAX_DEADLINE_SECONDS = 600
 MAX_CARDS = 1000
 MAX_LINKS_PER_CARD = 16
 MAX_OUTPUT_CHARS = 800_000
@@ -502,7 +502,7 @@ async def expand_author_page(
     state = _State(identity[0], identity[1], identity[2])
     if any(isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high
            for value, low, high in [(max_actions, 1, MAX_ACTIONS), (wait_ms, 100, MAX_WAIT_MS),
-                                    (deadline_seconds, 1, MAX_DEADLINE_SECONDS)]):
+                                    (deadline_seconds, 1, AUTHOR_BROWSER_MAX_TIMEOUT_SECONDS)]):
         return state.result("invalid_argument")
     if should_stop is not None and not callable(should_stop):
         return state.result("invalid_argument")

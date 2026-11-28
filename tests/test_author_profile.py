@@ -328,7 +328,7 @@ async def test_unexpected_navigation_preserves_prior_evidence_and_stops():
 @pytest.mark.parametrize("kwargs", [
     {"max_actions": 0}, {"max_actions": 41}, {"max_actions": True},
     {"wait_ms": 99}, {"wait_ms": 8001}, {"wait_ms": False},
-    {"deadline_seconds": 0}, {"deadline_seconds": 601}, {"deadline_seconds": 1.5},
+    {"deadline_seconds": 0}, {"deadline_seconds": 1201}, {"deadline_seconds": 1.5},
     {"should_stop": "untrusted script"},
 ])
 async def test_invalid_budgets_never_interact(kwargs):
@@ -416,3 +416,21 @@ async def test_observed_short_store_path_is_supported():
     result = await profile.expand_author_page(page)
     assert page.gotos == [short]
     assert result["observed_allbooks_card_count"] == 2
+
+
+async def test_long_deadline_retains_the_final_three_after_256_cards():
+    first = [card(f"B{i:09d}", title=f"Fixture book {i}") for i in range(1, 257)]
+    final = [card(f"B{i:09d}", title=f"Fixture book {i}") for i in range(257, 260)]
+    page = FakePage([
+        frame(first, more=True, advance_on_click=1),
+        frame(first + final),
+    ])
+
+    result = await profile.expand_author_page(page, deadline_seconds=1200)
+
+    assert result["observed_allbooks_card_count"] == 259
+    assert result["coverage"]["displayed_count_matched"] is True
+    assert [row["primary_asin"] for row in result["cards"][-3:]] == [
+        f"B{i:09d}" for i in range(257, 260)
+    ]
+    assert page.clicks == 1
