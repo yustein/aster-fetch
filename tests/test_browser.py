@@ -392,3 +392,27 @@ async def test_timeout_envelope_retains_cleanup_evidence(monkeypatch, cleanup):
         assert (
             "could not be verified" in result["error"] or "must not be assumed" in result["error"]
         )
+
+
+async def test_render_page_places_the_named_document_section_first(monkeypatch):
+    monkeypatch.setattr(
+        browser,
+        "render_document",
+        AsyncMock(
+            return_value={
+                "status": "ok",
+                "html": (
+                    '<main><h1>Guide</h1><p>Introduction</p>'
+                    '<section id="timeout"><h2>Timeout</h2>'
+                    '<p>Set the deadline in seconds.</p></section></main>'
+                ),
+                "final_url": "https://example.com/guide",
+                "warnings": [],
+            }
+        ),
+    )
+    result = await browser.render_page("https://example.com/guide#timeout")
+    assert result["content_scope"] == "section_first"
+    assert result["section_anchor"] == "timeout"
+    assert "Set the deadline in seconds." in result["content"][:result["section_chars"]]
+    assert "Introduction" in result["content"][result["section_chars"]:]

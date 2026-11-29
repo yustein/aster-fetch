@@ -502,7 +502,9 @@ async def render_page(
     html = result.pop("html")
     warnings = list(result.get("warnings", []))
     original_completeness = result.get("completeness", "unknown")
-    extracted = extract_html(html, result["final_url"], output_format, max_chars)
+    extracted = extract_html(
+        html, result["final_url"], output_format, max_chars, requested_url=url
+    )
     extracted["warnings"] = [
         warning
         for warning in extracted["warnings"]

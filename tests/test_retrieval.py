@@ -205,3 +205,39 @@ async def test_plain_text_challenge_example_is_not_html(monkeypatch):
     data = await retrieval.fetch_page("https://example.com/captcha.txt")
     assert data["status"] == "ok"
     assert data["content"] == body.decode()
+
+
+@pytest.mark.parametrize(("markup", "missing"), [
+    ("<title>404 Sayfa Bulunamadı</title><h1>404</h1><p>Sayfa silinmiş olabilir.</p>", True),
+    ("<title>410 Gone</title><h1>410</h1><p>Item retired.</p>", True),
+    ("<title>404 Not Found</title><h1>Status code documentation</h1><p>RFC examples.</p>", False),
+    ("<title>404 examples for developers</title><h1>404</h1><p>Examples.</p>", False),
+])
+async def test_soft_missing_requires_corroboration(monkeypatch, markup, missing):
+    wire_mock(monkeypatch, lambda request: streamed_response(body=markup.encode()))
+    result = await retrieval.fetch_page("https://example.org/service")
+    assert result["http_status"] == 200
+    assert (result.get("error_code") == "target_not_found") is missing
+    assert ("content" not in result) is missing
+
+
+async def test_page_fragment_is_selected_locally_and_never_sent_over_http(monkeypatch):
+    requests = []
+
+    def handler(request):
+        requests.append(str(request.url))
+        return streamed_response(body=b"""<main><p>Introduction.</p>
+            <section id="configuration"><h2>Configuration</h2>
+            <p>Use the configuration dialog to set a deadline.</p></section></main>""")
+
+    wire_mock(monkeypatch, handler)
+    url = "https://example.com/manual#configuration"
+    page = await retrieval.fetch_page(url, max_chars=110)
+
+    assert page["status"] == "ok"
+    assert page["source_url"] == "https://example.com/manual"
+    assert page["final_url"] == "https://example.com/manual"
+    assert requests == ["https://93.184.216.34/manual"]
+    assert page["content_scope"] == "section_first"
+    assert "set a deadline" in page["content"]
+    assert "Introduction" not in page["content"][:page["section_chars"]]

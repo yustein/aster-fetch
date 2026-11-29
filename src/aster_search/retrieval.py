@@ -181,6 +181,23 @@ async def request_bytes(
     raise RetrievalError("retrieval_failed", "The request did not return a document.")
 
 
+def _soft_missing(html: str, final_url: str) -> bool:
+    """A conventional error-page destination or numeric heading must agree with its title."""
+    sample = html[:200_000]
+    title = re.search(r"<title\b[^>]*>\s*(?:error\s+)?(404|410)\b([^<]{0,100})</title>",
+                      sample, re.I)
+    if not title:
+        return False
+    code = title[1]
+    label = re.sub(r"^[\s:|–—-]+", "", title[2]).strip().casefold()
+    if label not in {"", "not found", "page not found", "gone", "sayfa bulunamadı",
+                     "página no encontrada", "page introuvable", "seite nicht gefunden"}:
+        return False
+    path = parse_http_url(final_url).path.rstrip("/")
+    return (bool(re.search(rf"/{code}(?:\.(?:s?html?|aspx?|php))?$", path, re.I))
+            or bool(re.search(rf"<h1\b[^>]*>\s*{code}\s*</h1>", sample, re.I)))
+
+
 def _blocked_html(html: str) -> bool:
     sample = html[:200_000].lower()
     title_match = re.search(r"<title[^>]*>(.*?)</title>", sample, re.DOTALL)
@@ -285,6 +302,15 @@ async def fetch_document(url: str, *, allowed_hosts: frozenset[str] | None = Non
                 error="The target returned a sign-in or automated-access challenge.",
             )
             return result
+        if (
+            download.content_type in {"text/html", "application/xhtml+xml"}
+            and _soft_missing(html, download.url)
+        ):
+            result.update(
+                error_code="target_not_found",
+                error="The publisher returned a missing-page document with a successful HTTP status.",
+            )
+            return result
         result.update(status="ok", html=html)
         return result
     except URLRejected as exc:
@@ -339,7 +365,9 @@ async def fetch_page(url: str, output_format: str = "markdown", max_chars: int =
             }
         )
     else:
-        result.update(extract_html(html, result["final_url"], output_format, max_chars))
+        result.update(extract_html(
+            html, result["final_url"], output_format, max_chars, requested_url=url
+        ))
     result["warnings"].append(
         "Live means a network request was made now; it does not establish when the publisher updated the content."
     )

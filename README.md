@@ -1,8 +1,7 @@
 # Aster Fetch
 
 Self-hosted web retrieval, rendering and AI-readable evidence extraction, with
-Amazon book and author intelligence. **Version 0.3.0 is a development release with experimental
-dynamic rendering, bounded author expansion, durable inventory and store suggestions.**
+Amazon book and author intelligence. **Version 0.4.0rc1 is a release candidate.**
 
 Aster Fetch reads public web sources, extracts structured data and records source
 provenance through MCP. The public core is MIT-licensed and runs without an Aster-hosted account.
@@ -13,6 +12,11 @@ URL directly, or use the optional SearXNG, Brave or Keenable adapter to find one
 
 - Live, bounded HTTP page retrieval with Markdown/text output inside a JSON
   evidence envelope: source/final URL, timestamp, content hash and truncation.
+- A URL fragment can bring its visible documentation section to the start
+  of the response, followed by page context within the output limit. The
+  response identifies the matched section and warns when it cannot find it.
+- Pages that display a corroborated 404 or 410 are reported as missing even
+  if the server sends HTTP 200.
 - Batch retrieval of up to ten URLs with three concurrent requests.
 - Optional Chromium rendering in a fresh worker process, with bounded scrolling,
   request controls and explicit partial-result reporting. Disabled by default.
