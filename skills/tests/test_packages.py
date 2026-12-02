@@ -104,3 +104,24 @@ def test_catalogue_duplicate_cards_do_not_inflate_counts(tmp_path):
     }))
     code, result = cli(AUDIT, capture)
     assert code == 2 and "distinct" in result["error"]
+
+
+def test_seller_feedback_audit(tmp_path):
+    script = SKILLS / "amazon-offer-check" / "scripts" / "audit_seller_feedback.py"
+    capture = tmp_path / "seller.json"
+    feedback = {
+        "scope": "Lifetime", "coverage": "complete",
+        "summary": {"lifetime_count": 2}, "observed_count": 2,
+        "duplicate_count": 0, "has_next_page": False, "error": None,
+        "pages": [{"page": 1, "rows": 1, "has_next": True, "sha256": "a" * 64},
+                  {"page": 2, "rows": 1, "has_next": False, "sha256": "b" * 64}],
+        "records": [{"rating": 5, "page": 1}, {"rating": 1, "page": 2}],
+    }
+    result = {"status": "ok", "seller_feedback": feedback}
+    capture.write_text(json.dumps(result))
+    code, report = cli(script, capture)
+    assert code == 0 and report["coverage"] == "caller_supplied_complete_receipts"
+    assert report["star_counts"]["5"] == report["star_counts"]["1"] == 1
+    feedback["has_next_page"] = True
+    capture.write_text(json.dumps(result))
+    assert cli(script, capture)[1]["coverage"] == "partial"
