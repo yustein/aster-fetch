@@ -1,10 +1,14 @@
 """Build deterministic ZIP files from committed optional skill sources."""
 
 import argparse
+import json
 import re
 from pathlib import Path
 from subprocess import check_output
+from tempfile import TemporaryDirectory
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
+
+from release_preflight import REVIEWS, verify
 
 SKILLS_DIR = Path(__file__).resolve().parent
 
@@ -34,10 +38,18 @@ def package(folder, output):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--preflight", required=True, type=Path, help="Temporary Agensi scanner")
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
-    for name in ("amazon-offer-check", "amazon-author-catalogue"):
-        print(package(SKILLS_DIR / name, args.output))
+    reviews = json.loads(REVIEWS.read_text())
+    with TemporaryDirectory(dir=args.output) as directory:
+        staging = Path(directory)
+        for name in ("amazon-offer-check", "amazon-author-catalogue"):
+            archive = package(SKILLS_DIR / name, staging)
+            report = verify(archive, args.preflight, reviews)
+            archive.with_suffix(".preflight.json").write_text(json.dumps(report, indent=2) + "\n")
+        for candidate in sorted(staging.iterdir()):
+            print(candidate.replace(args.output / candidate.name))
 
 
 if __name__ == "__main__":

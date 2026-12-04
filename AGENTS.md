@@ -15,6 +15,10 @@ and decisions are in docs/PRODUCT_SPEC.md and docs/DECISIONS.md.
 - Do not implement CAPTCHA solving, credential bypass or stealth proxy rotation.
 - Use synthetic fixtures and substantive regression tests for correctness and
   security. Do not make network calls in the default test suite.
+- For an incident fix, add a synthetic regression at the affected public entry point.
+  Record the failure condition and expected result in the test, verify it fails on
+  the previous implementation and passes with the fix, and keep it in the local
+  release suite. Keep customer content and private incident identifiers out of public tests.
 - Keep MCP stdio stdout clean. Log diagnostics to stderr without secrets.
 - Document implemented behavior separately from planned capabilities.
 - Use Python 3.11+ and the declared dependency bounds. Run pytest and ruff before

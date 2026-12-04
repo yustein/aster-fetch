@@ -1,0 +1,31 @@
+{
+  "dbebb2f979177a403e4c50f468b2b03ca71d9c5772ff01e4c962afc4f6909a38": [
+    {
+      "check": "external_fetch",
+      "detail": "scripts/offer_check/amazon_variations.py reaches `www.` — disclose this in your description/compatibility note or reviewers may flag it.",
+      "reason": "The scanner matched the literal prefix of a formatted Amazon variation URL. This function constructs a link."
+    },
+    {
+      "check": "external_fetch",
+      "detail": "SKILL.md reaches `www.amazon.com` — disclose this in your description/compatibility note or reviewers may flag it.",
+      "reason": "Documented Amazon product URL used by the optional live offer lookup."
+    },
+    {
+      "check": "external_fetch",
+      "detail": "SKILL.md reaches `www.amazon.com.tr` — disclose this in your description/compatibility note or reviewers may flag it.",
+      "reason": "Documented example of the Turkish seller-feedback workflow."
+    },
+    {
+      "check": "external_fetch",
+      "detail": "scripts/offer_check/identifiers.py reaches `www.` — disclose this in your description/compatibility note or reviewers may flag it.",
+      "reason": "The scanner matched the literal prefix of a formatted canonical URL. The marketplace comes from the supported Amazon domain list."
+    }
+  ],
+  "81c1ad6290f3521c7df9b45e235a24777dc99d1fcdb2936e1f53298f549a1e26": [
+    {
+      "check": "external_fetch",
+      "detail": "SKILL.md reaches `www.amazon.com` — disclose this in your description/compatibility note or reviewers may flag it.",
+      "reason": "The saved-capture example includes an Amazon author URL. The bundled audit reads local data."
+    }
+  ]
+}

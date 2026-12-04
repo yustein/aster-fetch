@@ -36,7 +36,7 @@ Issues = "https://github.com/yustein/aster-fetch/issues"
 packages = ["src/aster_search"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["tests", "skills/tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 pythonpath = ["src"]

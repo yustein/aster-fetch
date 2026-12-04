@@ -22,3 +22,31 @@ advertises `amazon_seller_feedback`; public core 0.4.0rc1 alone does not impleme
 that capability.** Optional skill versions are independent of the core version.
 
 Both packages use the MIT license. For local development, run `python -m pytest -q skills/tests` with pytest and beautifulsoup4 installed.
+
+## Build and check a marketplace release
+
+Run `python -m pytest -q skills/tests`. Load the licensed `scripts/preflight.py` from
+Agensi's **Skill Preflight** into a temporary file for this release. Pass that file
+unchanged to the packager and remove it after use.
+
+```sh
+python skills/package.py ./dist/skills --preflight /path/to/temporary/preflight.py
+```
+
+The packager checks both candidate ZIPs before copying either into the output.
+It writes a SHA-256 and the disposition of every scanner warning in each
+`.preflight.json` receipt. Submit only the ZIP matching the receipt from the
+successful build. A failed build leaves any previous release files in place.
+
+For another skill's candidate ZIP, use the same gate before submission:
+
+```sh
+python skills/release_preflight.py candidate.zip --preflight /path/to/temporary/preflight.py --reviews reviews.json
+```
+
+The reviews file is a JSON object keyed by exact ZIP SHA-256. Start with `{}`.
+If the scanner warns, inspect the cited source and record the check, exact detail
+and reason for accepting it. See `preflight_reviews.json` for examples. Fix hard
+failures before packaging. Review scanner updates before updating its pinned hash.
+The scanner checks the main SKILL.md and supported script files. Review supporting
+documents, declared permissions, licensing and functional test results separately.
